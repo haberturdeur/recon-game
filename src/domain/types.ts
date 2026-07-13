@@ -1,0 +1,218 @@
+export type MatchPhase = "draft" | "running" | "paused" | "ended" | "revealed";
+export type UnitType = "scout" | "patrol" | "builder";
+export type UnitStatus = "available" | "mission" | "recruiting";
+export type MissionType = "scout" | "patrol" | "construction" | "transfer";
+export type ReportStatus = "new" | "read" | "delivered";
+export type SourceType = "base" | "outpost" | "scout" | "patrol";
+
+export interface Point {
+  x: number;
+  y: number;
+}
+
+export interface RoadNode extends Point {
+  id: string;
+}
+
+export interface RoadEdge {
+  a: string;
+  b: string;
+  distanceKm: number;
+}
+
+export interface RoadMap {
+  id: string;
+  name: string;
+  nodes: RoadNode[];
+  edges: RoadEdge[];
+  defaultBaseNodeId: string;
+  gridCellKm: number;
+}
+
+export interface DetectionPoint {
+  distanceKm: number;
+  probabilityPerHour: number;
+}
+
+export interface UnitTier {
+  id: string;
+  maxWaypoints?: number;
+  maxStayMinutes?: number;
+  travelCostPerKm: number;
+}
+
+export interface GameConfig {
+  timeScale: number;
+  initialStoryMinute: number;
+  speedKmPerHour: Record<UnitType | "bandit", number>;
+  patrolTiers: Record<string, UnitTier>;
+  scoutTiers: Record<string, UnitTier>;
+  builderTravelCostPerKm: number;
+  baseDeploymentKm: number;
+  outpostDeploymentKm: number;
+  baseCampSearchKm: number;
+  outpostCampSearchKm: number;
+  patrolCampSearchKm: number;
+  scoutTravelCampSearchKm: number;
+  scoutSiteCampSearchKm: number;
+  constructionMinutes: number;
+  recruitmentMinutes: Record<UnitType, number>;
+  banditCount: number;
+  banditRestMinutes: [number, number];
+  banditPauseMinutes: number;
+  banditDestinationMinKm: number;
+  banditDestinationMaxKm: number;
+  defaultDetectionCurves: Record<SourceType, DetectionPoint[]>;
+}
+
+export interface TeamConfig {
+  id: string;
+  color: string;
+  displayName: string;
+  detectionCurves: Record<SourceType, DetectionPoint[]>;
+}
+
+export interface Unit {
+  id: string;
+  teamId: string;
+  type: UnitType;
+  tierId: string;
+  status: UnitStatus;
+  stationId: string;
+  availableAtMinute: number;
+}
+
+export interface Station {
+  id: string;
+  teamId: string;
+  kind: "base" | "outpost";
+  nodeId: string;
+  activeAtMinute: number;
+}
+
+export interface TrajectorySegment {
+  fromNodeId: string;
+  toNodeId: string;
+  startMinute: number;
+  endMinute: number;
+  mode: "travel" | "site" | "build" | "pause";
+}
+
+export interface BufferedObservation {
+  id: string;
+  observedAtMinute: number;
+  nodeId: string;
+  direction: string;
+  kind: "bandit" | "camp";
+}
+
+export interface Mission {
+  id: string;
+  teamId: string;
+  unitId: string;
+  type: MissionType;
+  originStationId: string;
+  destinationStationId?: string;
+  routeNodeIds: string[];
+  segments: TrajectorySegment[];
+  startsAtMinute: number;
+  endsAtMinute: number;
+  travelCost: number;
+  status: "active" | "completed" | "cancelled";
+  bufferedObservations: BufferedObservation[];
+  outpostId?: string;
+}
+
+export interface BanditJourney {
+  banditId: string;
+  index: number;
+  destinationNodeId: string;
+  routeNodeIds: string[];
+  segments: TrajectorySegment[];
+  startsAtMinute: number;
+  endsAtMinute: number;
+}
+
+export interface Report {
+  id: string;
+  teamId: string;
+  createdAtMinute: number;
+  titleCs: string;
+  bodyCs: string;
+  status: ReportStatus;
+  structured: Record<string, unknown>;
+}
+
+export interface Discovery {
+  id: string;
+  teamId: string;
+  sourceId: string;
+  encounteredAtMinute: number;
+  reportedAtMinute: number;
+}
+
+export interface MatchState {
+  id: string;
+  seed: string;
+  phase: MatchPhase;
+  simMinute: number;
+  map: RoadMap;
+  config: GameConfig;
+  teams: TeamConfig[];
+  campNodeId: string;
+  stations: Station[];
+  units: Unit[];
+  missions: Mission[];
+  bandits: BanditJourney[];
+  reports: Report[];
+  discoveries: Discovery[];
+  detectionKeys: string[];
+  campEncounterKeys: string[];
+  processedIdempotencyKeys: string[];
+  nextId: number;
+}
+
+export type DomainEventType =
+  | "match.created"
+  | "match.started"
+  | "match.paused"
+  | "match.resumed"
+  | "match.ended"
+  | "match.revealed"
+  | "mission.dispatched"
+  | "mission.completed"
+  | "mission.cancelled"
+  | "outpost.activated"
+  | "unit.recruitmentStarted"
+  | "unit.recruited"
+  | "bandit.journeyStarted"
+  | "observation.detected"
+  | "camp.discovered"
+  | "report.created"
+  | "report.statusChanged"
+  | "admin.intervention";
+
+export interface DomainEvent<T = unknown> {
+  schemaVersion: 1;
+  sequence: number;
+  matchId: string;
+  eventId: string;
+  type: DomainEventType;
+  simMinute: number;
+  recordedAt: string;
+  idempotencyKey?: string;
+  payload: T;
+}
+
+export interface TeamView {
+  id: string;
+  phase: MatchPhase;
+  simMinute: number;
+  map: RoadMap;
+  team: TeamConfig;
+  stations: Station[];
+  units: Unit[];
+  missions: Mission[];
+  reports: Report[];
+  earliestDiscoveryMinute?: number;
+}

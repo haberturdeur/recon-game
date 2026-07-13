@@ -1,0 +1,528 @@
+# Recon Game system specification
+
+Status: agreed baseline for implementation
+
+## 1. Product intent
+
+Recon Game is a competitive, non-adversarial reconnaissance game for two to
+eight teams. All teams operate in the same simulated world but cannot see,
+block, attack, or otherwise affect one another. They share no intelligence.
+
+Players do not interact with the software or move through the real world. They
+use an unlabeled, printed field map, discuss strategy, point to desired
+locations, and manually mark reports. One organizer per team operates a private
+phone interface and communicates generated Czech reports verbally. A game
+master operates an omniscient admin interface.
+
+The objective is to discover a hidden bandit camp on the road network. The
+system records each team's earliest discovery time and assigns ranks, but the
+match continues until the game master ends it. Exact ties share a rank.
+
+Resource inventories and payment are outside this system. The system does quote
+travel in integer `travel_cost` units and tracks finite personnel.
+
+## 2. Experience and timing
+
+- Simulation is authoritative, continuous, and processed at 1 tick per real
+  second.
+- The default time scale is 1 real minute to 1 simulated hour. One tick therefore
+  advances one simulated minute.
+- Live time scale is fixed once a match begins.
+- Time is presented as numbered story days and time of day, for example
+  `2. den, 14:37`, rather than as a calendar date.
+- A match is balanced for 90–120 real minutes but has no automatic time limit.
+- Travel is continuous at an effective average speed; rest and overnight stops
+  are abstracted into that speed.
+- A representative full map is roughly a few days' horseback travel across.
+  Map size and unit speeds should be calibrated so a fast unit could traverse
+  approximately three map widths in a two-hour match.
+- The game master can pause and resume. On shutdown or crash, simulated time
+  remains paused at the last durable state until the game master explicitly
+  resumes.
+
+## 3. Roles and visibility
+
+### Players
+
+Players see only a printed map. They give orders by pointing to locations; they
+do not use exact coordinates. They interpret verbal reports and mark their own
+map.
+
+### Team organizer
+
+An organizer opens `/game/<team_color>` on a phone over the controlled LAN. No
+authentication or PIN is required. The organizer can:
+
+- enter and confirm orders for that team;
+- manage recruitment and unit stationing;
+- see that team's known outposts, locked mission routes, departure times, and
+  expected return times;
+- receive private reports in an inbox;
+- mark reports `new`, `read`, and `verbally delivered`.
+
+The organizer cannot see bandits, the camp, other teams, mobile-unit live
+positions, buffered observations, or exact sighting markers. Sighting reports
+are text-only.
+
+### Game master
+
+The unauthenticated `/admin` interface is omniscient. It can:
+
+- create, configure, start, pause, resume, end, and reveal a match;
+- inspect the camp, bandits, every team, live units, reports, and event history;
+- use confirmed, logged emergency interventions;
+- curate maps and export printable maps;
+- inspect the final omniscient replay.
+
+Emergency controls may cancel missions, reposition or rebuild units, add or
+remove bandits, complete recruitment, change locked settings, and inject a
+Czech organizer report. Corrections append compensating events; persisted
+history is never rewritten.
+
+## 4. Map model
+
+### Curated maps
+
+A match chooses a versioned curated map. Version one starts with one bundled
+synthetic map; the complete product includes an in-application map workshop.
+
+The workshop must:
+
+1. let the game master select a geographic area;
+2. obtain and cache OSM data with as little manual work as possible, while
+   retaining local `.osm.pbf` upload as a fallback;
+3. filter traversable ways;
+4. allow road segments to be disabled, added, or reconnected;
+5. configure playable bounds, default central base, physical grid size, and
+   print styling;
+6. validate graph connectivity;
+7. publish an immutable, versioned, offline map bundle.
+
+The initial traversable-way policy includes roads, ordinary service roads,
+tracks, and bridleways that are plausibly usable on horseback. It excludes
+motorways, steps, indoor paths, private-access ways, and ferries. Modern one-way
+and speed classifications do not affect routing. Curators may override the
+filter.
+
+### Geometry and routing
+
+- Everything that can be placed or moved occupies the road graph: the central
+  base, hidden camp, outposts, units, and waypoints.
+- A valid position may lie anywhere along a road edge, not only at a junction.
+  Routing inserts an internal split point when necessary.
+- Player and logistics routes minimize road distance. Road class and surface do
+  not change speed or route weight in version one.
+- Deployment limits and travel price use shortest road-network distance.
+- Detection uses straight-line geographic distance and accumulated exposure.
+- Terrain, elevation, vegetation, weather, and line of sight do not affect
+  version-one detection, but detection remains a replaceable policy.
+
+### Visible map
+
+The map uses a high-contrast, low-ink field-map style: off-white background,
+dark roads, muted water, light forest and terrain fills, strong grid lines, and
+a distinctive central-base symbol. It shows settlements, water, forest, and
+major terrain shapes, but removes all real-world place names, road names, road
+numbers, shops, transit stops, building footprints, and incidental points of
+interest.
+
+The grid has a configurable physical cell size in kilometres and a stored
+origin. The phone map and printed output use identical bounds, projection,
+styling, and grid settings. PDF export supports both single-sheet and tiled
+multi-page output with configurable paper size and orientation.
+
+### Central base and camp setup
+
+Each curated map provides a validated default central-base position near its
+visual and graph center. During match setup the game master may select another
+road position, after which camp suggestions are rescored.
+
+The setup UI proposes several valid hidden-camp road positions and lets the game
+master add custom candidates. Every candidate receives an explainable hardness
+score based initially on:
+
+- road distance from the central base;
+- expansion steps needed to reach it with outposts;
+- local branching and route ambiguity;
+- expected bandit visibility from plausible outpost locations;
+- proximity to map boundaries or distinctive bottlenecks.
+
+The game master chooses and locks one location. Simulation-based scoring may be
+added after real play data exists.
+
+## 5. Teams, structures, and units
+
+### Privacy and coexistence
+
+Teams have private structures, units, routes, reports, and intelligence.
+Different teams may unknowingly place structures or units at the same road
+position. No collision, blocking, combat, sabotage, or shared information
+exists.
+
+All non-detection capabilities begin equal across teams. Team handicaps affect
+only the probability of detecting bandits.
+
+### Central base
+
+The central base is each team's initial station and recruitment location. It:
+
+- has a configurable construction deployment limit measured by road distance;
+- continuously detects bandits like an outpost;
+- guarantees camp discovery within its configured camp-search radius;
+- reports its observations immediately.
+
+Its deployment and search settings may differ from ordinary outposts.
+
+### Outpost
+
+An outpost is the single combined forward-base and observation structure. There
+is no separate tower or encampment type. Once construction completes, an
+outpost:
+
+- is permanently staffed without consuming a reusable unit;
+- continuously attempts to detect passing bandits;
+- reports successful sightings immediately;
+- guarantees camp discovery within its configured search radius;
+- stations reusable units and serves as their mission origin;
+- extends construction reach by its configured road-distance deployment limit.
+
+Outposts have no tiers in version one.
+
+### Reusable units
+
+Each team has configurable finite counts of:
+
+- scouts;
+- patrols;
+- construction parties;
+- any other recruitable logistical personnel explicitly added by configuration.
+
+A unit has a type, optional tier, team, status, and station. It is unavailable
+from dispatch until its locked mission completes. Units may transfer between
+friendly bases by traveling the road network. Newly recruited units appear at
+the central base after a configurable simulated recruitment delay.
+
+Recruitment authorization and cost are external. The simulation records the
+request, delay, completion, unit, and station.
+
+Only scouts, patrols, and active static structures perform detection.
+Construction parties and transferring units never find the camp or spot
+bandits.
+
+## 6. Orders and missions
+
+All orders receive a route, ETA, and `travel_cost` quote before confirmation.
+The confirmation screen shows the snapped road positions, full planned route,
+origin, mission duration, expected completion/return, and cost. Once confirmed,
+an order is locked. Only a logged game-master intervention can change it.
+
+Mobile units do not reveal their live position to team organizers. Merely
+passing another friendly outpost does not deliver intelligence; mobile reports
+arrive only when the mission completes at its assigned origin.
+
+### Travel pricing
+
+Each unit type and tier has a configurable travel rate. The system charges the
+complete locked travel distance, including every route leg and required return:
+
+```text
+travel_cost = ceil(total_road_km * rate[unit_type][tier])
+```
+
+Rounding happens once, after the whole journey is calculated. A one-way transfer
+uses its actual one-way distance and the transferred unit's type/tier rate. The
+system quotes and records cost but does not hold balances or collect payment.
+
+### Patrol
+
+- Starts and ends at the same chosen station.
+- The player chooses road positions by pointing; the organizer approximates
+  those positions on the phone and the UI snaps them to the graph.
+- Patrol tier limits the number of intermediate waypoints and controls its
+  travel-cost rate, but not speed or detection quality.
+- The route is the concatenation of shortest paths from origin through each
+  waypoint and back to origin.
+- The patrol searches continuously along its route with a fixed guaranteed camp
+  sweep radius.
+- It probabilistically spots bandits throughout the route.
+- All sightings remain buffered until return.
+
+### Scout
+
+- Starts at a chosen station, takes one destination, follows a shortest route,
+  stays there for a player-selected duration, and returns to the same station.
+- Scout tier limits maximum on-site stay time and controls its travel-cost rate,
+  but not speed or detection quality.
+- It has a small guaranteed incidental camp-search radius while traveling and a
+  larger guaranteed search radius while on site.
+- It probabilistically spots bandits while traveling and while on site.
+- All sightings remain buffered until return.
+
+### Construction
+
+- A construction party is dispatched from its current station.
+- The target must be a road point whose shortest route is within that station's
+  deployment limit.
+- Travel time and cost use the full outbound-and-return route.
+- On arrival, the party builds for a configured duration.
+- The outpost activates when building completes; the party then returns to its
+  origin.
+- Camp discovery by the newly active outpost is immediate. The construction
+  party itself performs no reconnaissance.
+
+### Transfer
+
+A reusable unit may travel one way from its current station to another friendly
+base. It is unavailable in transit and becomes stationed at the destination on
+arrival. It performs no reconnaissance.
+
+## 7. Bandit simulation
+
+The hidden camp is a locked point on the road graph. Bandits are unaware,
+non-hostile moving signals: they do not detect units, avoid outposts, attack,
+change behavior after sightings, or relocate the camp.
+
+A match has a configurable fixed pool of individual bandits. Initial departures
+are staggered. Each bandit repeatedly:
+
+1. waits at camp for a randomized configured rest interval;
+2. chooses an eligible random destination within configured minimum and maximum
+   road distance;
+3. travels there along a weighted-random near-shortest route;
+4. pauses briefly;
+5. returns to camp, potentially by a different near-shortest route.
+
+One bandit is one group. Bandit count, effective speed, destination range, route
+variation, endpoint pause, and camp rest range are match settings.
+
+## 8. Detection and discovery
+
+### Bandit detection
+
+Version-one detection depends only on straight-line distance and exposure time.
+Each team has separate configurable curves for static structures, patrols, and
+scouts. A curve is a list of distance/probability points where probability means
+the chance of detection during one simulated hour of continuous exposure at
+that distance. The engine interpolates the curve and converts it to an
+accumulating per-tick hazard, so results are not artifacts of tick frequency.
+Probability reaches zero beyond the final range point.
+
+Team handicaps change these probability curves only. Successful report
+precision, speed, camp-search radius, costs, tiers, and unit capability remain
+equal.
+
+A given source may successfully report a given bandit at most once per complete
+bandit out-and-back journey. This suppresses repeated tick-level sightings while
+allowing other sources to observe that bandit independently.
+
+Detection is implemented behind a policy boundary so terrain, weather,
+line-of-sight, or other models can be added without changing mission logic.
+
+### Camp discovery
+
+Camp discovery is guaranteed, never probabilistic, when the camp falls within:
+
+- the moving sweep radius of a patrol;
+- a scout's travel or on-site search radius, as appropriate;
+- the active search radius of the central base or a completed outpost.
+
+For a mobile source, the discovery event is timestamped at the exact simulated
+encounter time but remains buffered until mission return. A static source reports
+immediately. Standings use the encounter timestamp, not report delivery time.
+
+Only a team's earliest discovery affects ranking. Later discoveries may still
+produce reports and appear in history. Teams continue operating after discovery.
+The match continues until the game master manually ends it.
+
+Within a tick, geometry resolves fractional encounter times. Exact equal
+timestamps share a rank; event processing order never breaks a tie.
+
+## 9. Intelligence reports
+
+All product-facing reports are deterministic Czech templates generated from
+structured English domain data. Domain logic never stores Czech prose as the
+only representation of an observation.
+
+A bandit sighting contains internally:
+
+- observation timestamp;
+- source and source type;
+- approximate road position;
+- instantaneous travel direction;
+- bandit journey reference;
+- delivery policy and delivery timestamp.
+
+It does not expose a persistent bandit identity or continued tracking.
+
+The Czech rendered report identifies a location using:
+
+- grid cell;
+- a descriptive nearby junction, not a printed technical ID;
+- road distance from that junction rounded to the nearest kilometre;
+- one of eight compass directions;
+- narrative approximation language.
+
+If several junctions match in a cell, the description adds a relative qualifier
+such as northernmost. Real-world names are never used. Report accuracy is the
+same for all teams.
+
+Static structures create immediate individual sighting reports. A returning
+patrol or scout creates one debrief containing all buffered sightings in
+chronological order and an explicit completion result. A mission with no
+sightings still generates a negative debrief. The organizer must mark reports
+as verbally delivered; this acknowledgement affects audit history, not
+simulation outcomes or ranking.
+
+Immediate delivery is implemented as a reporting policy. A future version may
+replace it with periodic runners without changing observation or detection
+logic.
+
+## 10. Match lifecycle and results
+
+The normal lifecycle is:
+
+```text
+draft -> running <-> paused -> ended -> revealed
+```
+
+There is one admin start action and no organizer readiness gate or countdown.
+Only one match ticks at a time, but the installation stores multiple match
+archives.
+
+Normal configuration is locked at start. Logged emergency overrides may change
+it during play. Ending stops the simulation; revealing makes the hidden camp,
+standings, and omniscient history available. Until reveal:
+
+- each team may learn that it discovered the camp when its report arrives;
+- teams never see their current rank or another team's progress;
+- organizers never see the exact system camp position.
+
+Replay is omniscient only in version one. It shows the camp, bandits, all teams,
+routes, observations, report delivery, interventions, and discovery timing.
+
+## 11. Configuration model
+
+Named reusable presets contain at least:
+
+- simulated starting time and real-to-simulated time ratio;
+- effective speed by unit type and bandit speed;
+- starting unit counts and recruitment delays;
+- patrol tiers: waypoint cap and travel-cost rate;
+- scout tiers: maximum stay time and travel-cost rate;
+- builder and other unit travel-cost rates;
+- central-base and outpost deployment limits;
+- structure, patrol, and scout camp-search radii;
+- scout travel versus on-site search radii;
+- per-source default detection curves;
+- per-team handicap curves or handicap presets;
+- outpost construction duration;
+- bandit pool, destination ranges, route variation, and wait ranges;
+- report rounding precision and compass granularity;
+- snapshot cadence and operational limits where relevant.
+
+Starting units, tier access, speeds, prices, and search radii are equal across
+teams. Only the detection curves are intended as team handicaps. Any emergency
+deviation is logged.
+
+## 12. Persistence, recovery, and determinism
+
+The authoritative record is an append-only JSONL domain-event log. Each match
+archive contains:
+
+- match metadata;
+- immutable curated-map ID and version;
+- immutable starting preset plus logged overrides;
+- JSONL events with schema versions and monotonic sequence numbers;
+- periodic snapshots for fast recovery;
+- report records and final standings artifacts as derived/exported data.
+
+Snapshots are disposable accelerators, never a competing source of truth. On
+load, the server validates the newest usable snapshot and replays subsequent
+events. A corrupt or partial final JSONL line is quarantined and reported rather
+than silently accepted.
+
+Random choices use a match-seeded deterministic generator. Consequential random
+outcomes are also recorded as domain events, protecting historical replay from
+later algorithm changes. Ticks are not individually logged; commands,
+decisions, observations, lifecycle transitions, and other meaningful domain
+changes are.
+
+Every mutating command has an idempotency key. Commands are validated against a
+single authoritative state and append events before acknowledging success.
+
+## 13. Language boundary
+
+- Czech: all admin and organizer UI, validation messages, generated reports,
+  PDFs, units, dates/times, and product help.
+- English: code identifiers, JSONL event types and fields, configuration keys,
+  tests, logs intended for developers, and developer documentation.
+- UI text uses localization message keys. Domain events never depend on
+  translated display strings.
+
+## 14. First vertical slice
+
+The first runnable milestone uses a bundled synthetic road graph and deliberately
+excludes OSM acquisition, PDF export, polished cartography, and the final replay
+viewer.
+
+It includes:
+
+1. A TypeScript/Node LAN server with one-second authoritative ticks.
+2. JSONL event append, snapshots, restart recovery, seeded randomness, pause,
+   resume, and deterministic replay tests.
+3. One Czech admin screen and Czech organizer screens for two example teams.
+4. Match creation from a preset, one-click start, pause/resume, manual end, and
+   hidden final reveal data.
+5. Central bases, outposts, finite stationed units, recruitment, transfer,
+   scouts, patrols, builders, locked orders, route previews, ETA, and
+   `travel_cost` quotes.
+6. Persistent bandit journeys, private probabilistic detection, guaranteed camp
+   discovery, buffered mobile observations, immediate static observations,
+   Czech story reports, inbox state, and discovery standings.
+7. Omniscient admin visibility and a minimal event/replay inspector.
+8. Logged emergency overrides sufficient to recover from organizer mistakes.
+
+### Acceptance scenarios
+
+The vertical slice is acceptable when automated tests and a browser walkthrough
+demonstrate all of the following:
+
+- Two organizers can concurrently submit private orders without observing one
+  another's state.
+- A patrol route starts and ends at its station, respects its tier waypoint cap,
+  quotes the rounded whole-journey cost, locks on confirmation, and releases its
+  unit only on return.
+- A scout respects its tier stay-time cap and uses distinct travel/on-site camp
+  search radii.
+- A builder cannot target beyond road-distance deployment reach; a valid
+  outpost activates after travel and construction and then detects continuously.
+- A transferred or constructing unit cannot create observations.
+- A mobile sighting remains invisible until return and appears in a bundled
+  Czech debrief; a static sighting creates an immediate Czech report.
+- A no-sighting mobile mission still creates a debrief.
+- Detection statistics are invariant, within seeded exact replay, when domain
+  calculations are subdivided differently from the public tick.
+- The same source does not report the same bandit twice in one bandit journey.
+- A camp encounter is recorded at encounter time, delivered according to source
+  policy, and ranked independently from delivery time.
+- Two exact simultaneous encounters share a rank.
+- Teams remain active and can generate later discovery reports after their first
+  ranked discovery.
+- Pause and crash recovery do not advance simulated time.
+- Restart from a snapshot plus JSONL tail produces the same state as full replay.
+- Admin intervention appends an auditable compensating event instead of editing
+  history.
+- Ending and revealing exposes omniscient results only through the admin flow.
+
+## 15. Deliberately deferred work
+
+- Resource balances, inventory, payment, and construction materials.
+- Player-facing software.
+- Team authentication on the controlled LAN.
+- Combat, blocking, sabotage, bandit reactions, or camp relocation.
+- Terrain, road-quality speed, elevation, weather, and line-of-sight detection.
+- Delayed outpost reporting runners.
+- Team-perspective replay.
+- Direct OSM workshop, production offline tiles, and PDF export until the game
+  loop is proven on the synthetic map.
+- Fictional replacement place names.
