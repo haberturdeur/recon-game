@@ -11,6 +11,7 @@ export const unitTypeCs = (type: string) => ({scout:"průzkumník",patrol:"patro
 export const unitStatusCs = (status: string) => ({available:"volná",mission:"na výpravě",recruiting:"ve výcviku"}[status] ?? status);
 export const missionTypeCs = (type: string) => ({scout:"průzkum",patrol:"patrola",construction:"stavba",transfer:"přesun"}[type] ?? type);
 
+
 export async function api<T>(url: string, init?: RequestInit): Promise<T> {
   const response = await fetch(url, init);
   const body = await response.json() as { error?: string } & T;
@@ -50,11 +51,18 @@ export function mapSvg(input: {
     const camp = map.nodes.find((node) => node.id === input.adminState!.campNodeId)!;
     const campMark = `<path class="camp" d="M${camp.x-3},${camp.y+3} L${camp.x},${camp.y-4} L${camp.x+3},${camp.y+3} Z"><title>Tábor banditů</title></path>`;
     const bandits = input.adminState.bandits.map((journey) => { const point = pointAlong(map, journey.segments, input.adminState!.simMinute); return point ? `<circle class="bandit" cx="${point.x}" cy="${point.y}" r="2"><title>${journey.banditId}</title></circle>` : ""; }).join("");
-    admin = campMark + bandits;
+    const units = input.adminState.missions.filter((mission) => mission.status === "active").map((mission) => {
+      const point = pointAlong(map, mission.segments, input.adminState!.simMinute);
+      const unit = input.adminState!.units.find((candidate) => candidate.id === mission.unitId);
+      const team = input.adminState!.teams.find((candidate) => candidate.id === mission.teamId);
+      if (!point || !unit || !team) return "";
+      return `<circle data-mission-unit="${mission.id}" class="unit unit-${unit.type}" cx="${point.x}" cy="${point.y}" r="3.2" fill="${team.color}"><title>${team.displayName}: ${unitTypeCs(unit.type)} — ${missionTypeCs(mission.type)}</title></circle>`;
+    }).join("");
+    admin = campMark + bandits + units;
   }
   return `<svg class="map" viewBox="${minX} ${minY} ${width} ${height}" role="img" aria-label="Mapa cest">${edges}${routes}${nodes}${stations}${admin}</svg>`;
 }
 
 export type OrganizerContext = { teamId: string };
-export type AdminPayload = { state: MatchState; standings: Array<{ rank: number; teamId: string; encounteredAtMinute: number }> };
+export type AdminPayload = { state: MatchState; ticksPerSecond: number; standings: Array<{ rank: number; teamId: string; encounteredAtMinute: number }> };
 export type TeamPayload = { state: TeamView };

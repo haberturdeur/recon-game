@@ -43,3 +43,7 @@ The server prints usable LAN addresses at startup. Match data is stored under
 
 On startup, an existing running match is recovered in the paused state. The
 admin must explicitly resume it.
+
+The admin interface includes a runtime speed selector from 0.25 to 50 TPS. Each
+tick still represents one simulated minute; changing TPS only changes how fast
+real time drives the simulation. TPS resets to 1 after a server restart.

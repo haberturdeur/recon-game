@@ -6,6 +6,7 @@ export class MatchRuntime {
   private queue: Promise<void> = Promise.resolve();
   private lastSnapshotSequence = 0;
   private closing: Promise<void> | undefined;
+  private ticksPerSecond = 1;
 
   private constructor(readonly engine: MatchEngine, readonly store: MatchStore) {}
 
@@ -35,7 +36,19 @@ export class MatchRuntime {
         await this.engine.tick(1);
         await this.snapshotIfNeeded();
       });
-    }, 1_000);
+    }, 1_000 / this.ticksPerSecond);
+  }
+
+  get currentTicksPerSecond(): number { return this.ticksPerSecond; }
+
+  setTicksPerSecond(value: number): void {
+    if (!Number.isFinite(value) || value < 0.25 || value > 50) {
+      throw new Error("TPS must be between 0.25 and 50");
+    }
+    const wasRunning = this.timer !== undefined;
+    this.stopClock();
+    this.ticksPerSecond = value;
+    if (wasRunning) this.startClock();
   }
 
   stopClock(): void {

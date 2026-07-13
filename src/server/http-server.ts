@@ -43,6 +43,7 @@ function czechError(error: unknown): string {
     "Expected match phase running":"Hra právě neběží.",
     "Report not found":"Hlášení nebylo nalezeno.",
     "Unknown station":"Stanoviště nebylo nalezeno.",
+    "TPS must be between 0.25 and 50":"TPS musí být mezi 0,25 a 50.",
   };
   return translations[message] ?? message;
 }
@@ -65,11 +66,15 @@ export function createReconServer(runtime: MatchRuntime) {
         response.writeHead(200, { "content-type":"text/javascript; charset=utf-8", "cache-control":"no-store" }); response.end(contents); return;
       }
       if (url.pathname === "/api/admin/state" && request.method === "GET") {
-        json(response, 200, { state: runtime.engine.state, standings: runtime.engine.standings() }); return;
+        json(response, 200, { state: runtime.engine.state, ticksPerSecond: runtime.currentTicksPerSecond, standings: runtime.engine.standings() }); return;
       }
       if (url.pathname === "/api/admin/action" && request.method === "POST") {
         const data = await body(request); const requestId = requiredString(data, "requestId");
         const action = requiredString(data, "action");
+        if (action === "setTps") {
+          runtime.setTicksPerSecond(Number(data.ticksPerSecond));
+          json(response, 200, { ok:true }); return;
+        }
         await runtime.execute(async (engine) => {
           await engine.idempotent(requestId, async () => {
             if (action === "start") await engine.start(); else if (action === "pause") await engine.pause();

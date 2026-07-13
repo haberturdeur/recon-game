@@ -7,65 +7,112 @@ const app = document.querySelector<HTMLDivElement>("#app")!;
 let last: TeamPayload | undefined;
 let selectedNode = "";
 let patrolWaypoints: string[] = [];
-let error = "";
+let lastMapSignature = "";
+
+app.innerHTML = `<header><h1 id="team-name"></h1><span id="phase" class="status"></span><strong id="story-time"></strong></header>
+<main><div id="error" class="error"></div>
+<section class="card"><h2>Mapa pro zadávání rozkazů</h2><p class="muted">Klepnutím vyberte nejbližší bod cesty. Vybráno: <strong id="selected-node">nic</strong></p><div id="team-map"></div></section>
+<div class="grid">
+<section class="card"><h2>Průzkumník</h2><label>Jednotka<select id="scout-unit"></select></label><label>Doba na místě (minut)<input id="scout-stay" type="number" min="0" value="60"></label><button id="send-scout">Zobrazit a potvrdit rozkaz</button></section>
+<section class="card"><h2>Patrola</h2><label>Jednotka<select id="patrol-unit"></select></label><p>Body: <span id="patrol-waypoints">žádné</span></p><div class="actions"><button class="secondary" id="add-waypoint">Přidat vybraný bod</button><button id="send-patrol">Zobrazit a potvrdit rozkaz</button></div></section>
+<section class="card"><h2>Stavba hlásky</h2><label>Stavební četa<select id="builder-unit"></select></label><button id="send-builder">Zobrazit a potvrdit rozkaz</button></section>
+<section class="card"><h2>Přesun jednotky</h2><label>Jednotka<select id="transfer-unit"></select></label><label>Cílová základna<select id="transfer-station"></select></label><button id="send-transfer">Zobrazit a potvrdit rozkaz</button></section>
+<section class="card"><h2>Nábor</h2><label>Typ<select id="recruit-type"><option value="scout">Průzkumník</option><option value="patrol">Patrola</option><option value="builder">Stavební četa</option></select></label><label>Úroveň<select id="recruit-tier"><option value="basic">Základní</option><option value="advanced">Pokročilá</option></select></label><button id="recruit">Zahájit nábor</button></section>
+</div>
+<section class="card"><h2>Jednotky</h2><table><thead><tr><th>Jednotka</th><th>Typ</th><th>Stav</th><th>Stanoviště</th></tr></thead><tbody id="units"></tbody></table></section>
+<section class="card"><h2>Hlášení</h2><div id="reports"></div></section>
+</main>`;
+
+function showError(message: string) { document.querySelector<HTMLDivElement>("#error")!.textContent = message; }
+
+function syncOptions(selectId: string, options: Array<{value:string;label:string}>) {
+  const select = document.querySelector<HTMLSelectElement>(`#${selectId}`)!;
+  const signature = options.map(option=>`${option.value}:${option.label}`).join("|");
+  if (select.dataset.signature === signature) return;
+  const previous = select.value;
+  select.replaceChildren(...options.map(option => new Option(option.label, option.value)));
+  if (options.some(option=>option.value===previous)) select.value = previous;
+  select.dataset.signature = signature;
+}
 
 async function order(payload: Record<string, unknown>) {
   try {
-    error = "";
-    await api(`/api/team/${teamId}/order`, { method:"POST", headers:{"content-type":"application/json"}, body:JSON.stringify({ ...payload, requestId:createRequestId() }) });
+    showError("");
+    await api(`/api/team/${teamId}/order`, { method:"POST", headers:{"content-type":"application/json"}, body:JSON.stringify({...payload,requestId:createRequestId()}) });
     patrolWaypoints = [];
     await refresh();
-  } catch (caught) { error = (caught as Error).message; renderLast(); }
+  } catch (caught) { showError((caught as Error).message); }
 }
 
 async function quoteAndOrder(payload: Record<string, unknown>) {
   try {
-    const result = await api<{quote:{routeNodeIds:string[];totalDistanceKm:number;travelCost:number;endsAtMinute:number}}>(`/api/team/${teamId}/quote`, {
-      method:"POST", headers:{"content-type":"application/json"}, body:JSON.stringify(payload),
-    });
+    const result = await api<{quote:{routeNodeIds:string[];totalDistanceKm:number;travelCost:number;endsAtMinute:number}}>(`/api/team/${teamId}/quote`, {method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(payload)});
     const quote = result.quote;
-    const confirmed = window.confirm(`Potvrdit uzamčený rozkaz?\n\nTrasa: ${quote.routeNodeIds.join(" → ")}\nVzdálenost: ${quote.totalDistanceKm.toFixed(1)} km\nCena: ${quote.travelCost} travel_cost\nDokončení / návrat: ${storyTime(quote.endsAtMinute)}`);
-    if (confirmed) await order(payload);
-  } catch (caught) { error=(caught as Error).message; renderLast(); }
+    if (window.confirm(`Potvrdit uzamčený rozkaz?\n\nTrasa: ${quote.routeNodeIds.join(" → ")}\nVzdálenost: ${quote.totalDistanceKm.toFixed(1)} km\nCena: ${quote.travelCost} travel_cost\nDokončení / návrat: ${storyTime(quote.endsAtMinute)}`)) await order(payload);
+  } catch (caught) { showError((caught as Error).message); }
 }
 
-async function reportStatus(reportId: string, status: "read" | "delivered") {
-  await order({ action:"reportStatus", reportId, status });
-}
-
-function unitOptions(type?: string) {
-  const units = last?.state.units.filter(unit => unit.status === "available" && (!type || unit.type === type)) ?? [];
-  return units.map(unit => `<option value="${unit.id}">${unit.id} (${unit.tierId})</option>`).join("");
-}
-
-function renderLast() { if (last) render(last); }
-function render(payload: TeamPayload) {
+function patch(payload: TeamPayload) {
   last = payload;
   const state = payload.state;
-  app.innerHTML = `<header><h1><span style="color:${state.team.color}">●</span> ${state.team.displayName}</h1><span class="status">${phaseCs(state.phase)}</span><strong>${storyTime(state.simMinute)}</strong></header>
-  <main><div class="error">${error}</div>
-  <section class="card"><h2>Mapa pro zadávání rozkazů</h2><p class="muted">Klepnutím vyberte nejbližší bod cesty. Vybráno: <strong>${selectedNode || "nic"}</strong></p>${mapSvg({map:state.map,stations:state.stations,routes:state.missions.filter(m=>m.status==="active").map(m=>m.routeNodeIds),selectedNode})}</section>
-  <div class="grid">
-  <section class="card"><h2>Průzkumník</h2><label>Jednotka<select id="scout-unit">${unitOptions("scout")}</select></label><label>Doba na místě (minut)<input id="scout-stay" type="number" min="0" value="60"></label><button id="send-scout" ${!selectedNode ? "disabled" : ""}>Zobrazit a potvrdit rozkaz</button></section>
-  <section class="card"><h2>Patrola</h2><label>Jednotka<select id="patrol-unit">${unitOptions("patrol")}</select></label><p>Body: ${patrolWaypoints.join(" → ") || "žádné"}</p><div class="actions"><button class="secondary" id="add-waypoint" ${!selectedNode ? "disabled" : ""}>Přidat vybraný bod</button><button id="send-patrol" ${patrolWaypoints.length===0 ? "disabled" : ""}>Zobrazit a potvrdit rozkaz</button></div></section>
-  <section class="card"><h2>Stavba hlásky</h2><label>Stavební četa<select id="builder-unit">${unitOptions("builder")}</select></label><button id="send-builder" ${!selectedNode ? "disabled" : ""}>Zobrazit a potvrdit rozkaz</button></section>
-  <section class="card"><h2>Přesun jednotky</h2><label>Jednotka<select id="transfer-unit">${unitOptions()}</select></label><label>Cílová základna<select id="transfer-station">${state.stations.map(station=>`<option value="${station.id}">${station.id}</option>`).join("")}</select></label><button id="send-transfer">Zobrazit a potvrdit rozkaz</button></section>
-  <section class="card"><h2>Nábor</h2><label>Typ<select id="recruit-type"><option value="scout">Průzkumník</option><option value="patrol">Patrola</option><option value="builder">Stavební četa</option></select></label><label>Úroveň<select id="recruit-tier"><option value="basic">Základní</option><option value="advanced">Pokročilá</option></select></label><button id="recruit">Zahájit nábor</button></section>
-  </div>
-  <section class="card"><h2>Jednotky</h2><table><thead><tr><th>Jednotka</th><th>Typ</th><th>Stav</th><th>Stanoviště</th></tr></thead><tbody>${state.units.map(unit=>`<tr><td>${unit.id}</td><td>${unitTypeCs(unit.type)}</td><td>${unitStatusCs(unit.status)}</td><td>${unit.stationId}</td></tr>`).join("")}</tbody></table></section>
-  <section class="card"><h2>Hlášení</h2>${state.reports.slice().reverse().map(report=>`<article class="report ${report.status}"><h3>${report.titleCs}</h3><p>${report.bodyCs}</p><div class="actions">${report.status==="new"?`<button data-report-read="${report.id}">Přečteno organizátorem</button>`:""}${report.status!=="delivered"?`<button data-report-delivered="${report.id}">Slovně předáno týmu</button>`:`<span class="status">Předáno</span>`}</div></article>`).join("") || `<p class="muted">Žádná hlášení.</p>`}</section>
-  </main>`;
-  document.querySelectorAll<SVGElement>("[data-node]").forEach(node => node.addEventListener("click", () => { selectedNode = node.dataset.node!; renderLast(); }));
-  document.querySelector<HTMLButtonElement>("#add-waypoint")?.addEventListener("click",()=>{ if(selectedNode) patrolWaypoints.push(selectedNode); renderLast(); });
-  document.querySelector<HTMLButtonElement>("#send-scout")?.addEventListener("click",()=>void quoteAndOrder({action:"scout",unitId:(document.querySelector<HTMLSelectElement>("#scout-unit")!).value,destinationNodeId:selectedNode,stayMinutes:Number((document.querySelector<HTMLInputElement>("#scout-stay")!).value)}));
-  document.querySelector<HTMLButtonElement>("#send-patrol")?.addEventListener("click",()=>void quoteAndOrder({action:"patrol",unitId:(document.querySelector<HTMLSelectElement>("#patrol-unit")!).value,waypointNodeIds:patrolWaypoints}));
-  document.querySelector<HTMLButtonElement>("#send-builder")?.addEventListener("click",()=>void quoteAndOrder({action:"construction",unitId:(document.querySelector<HTMLSelectElement>("#builder-unit")!).value,targetNodeId:selectedNode}));
-  document.querySelector<HTMLButtonElement>("#send-transfer")?.addEventListener("click",()=>void quoteAndOrder({action:"transfer",unitId:(document.querySelector<HTMLSelectElement>("#transfer-unit")!).value,destinationStationId:(document.querySelector<HTMLSelectElement>("#transfer-station")!).value}));
-  document.querySelector<HTMLButtonElement>("#recruit")?.addEventListener("click",()=>void order({action:"recruit",type:(document.querySelector<HTMLSelectElement>("#recruit-type")!).value,tierId:(document.querySelector<HTMLSelectElement>("#recruit-tier")!).value}));
-  document.querySelectorAll<HTMLButtonElement>("[data-report-read]").forEach(button=>button.addEventListener("click",()=>void reportStatus(button.dataset.reportRead!,"read")));
-  document.querySelectorAll<HTMLButtonElement>("[data-report-delivered]").forEach(button=>button.addEventListener("click",()=>void reportStatus(button.dataset.reportDelivered!,"delivered")));
+  document.querySelector("#team-name")!.innerHTML = `<span style="color:${state.team.color}">●</span> ${state.team.displayName}`;
+  document.querySelector("#phase")!.textContent = phaseCs(state.phase);
+  document.querySelector("#story-time")!.textContent = storyTime(state.simMinute);
+  document.querySelector("#selected-node")!.textContent = selectedNode || "nic";
+  document.querySelector("#patrol-waypoints")!.textContent = patrolWaypoints.join(" → ") || "žádné";
+
+  const activeRoutes = state.missions.filter(mission=>mission.status==="active").map(mission=>mission.routeNodeIds);
+  const mapSignature = JSON.stringify({stations:state.stations.map(station=>[station.id,station.nodeId]),routes:activeRoutes,selectedNode});
+  if (mapSignature !== lastMapSignature) {
+    document.querySelector<HTMLDivElement>("#team-map")!.innerHTML = mapSvg({map:state.map,stations:state.stations,routes:activeRoutes,selectedNode});
+    lastMapSignature = mapSignature;
+  }
+
+  const available = state.units.filter(unit=>unit.status==="available");
+  const unitOptions = (type?: string) => available.filter(unit=>!type||unit.type===type).map(unit=>({value:unit.id,label:`${unit.id} (${unit.tierId})`}));
+  syncOptions("scout-unit",unitOptions("scout"));
+  syncOptions("patrol-unit",unitOptions("patrol"));
+  syncOptions("builder-unit",unitOptions("builder"));
+  syncOptions("transfer-unit",unitOptions());
+  syncOptions("transfer-station",state.stations.map(station=>({value:station.id,label:station.id})));
+
+  document.querySelector<HTMLButtonElement>("#send-scout")!.disabled = !selectedNode || available.every(unit=>unit.type!=="scout");
+  document.querySelector<HTMLButtonElement>("#add-waypoint")!.disabled = !selectedNode;
+  document.querySelector<HTMLButtonElement>("#send-patrol")!.disabled = patrolWaypoints.length===0 || available.every(unit=>unit.type!=="patrol");
+  document.querySelector<HTMLButtonElement>("#send-builder")!.disabled = !selectedNode || available.every(unit=>unit.type!=="builder");
+  document.querySelector<HTMLButtonElement>("#send-transfer")!.disabled = available.length===0 || state.stations.length===0;
+
+  const unitsHtml = state.units.map(unit=>`<tr><td>${unit.id}</td><td>${unitTypeCs(unit.type)}</td><td>${unitStatusCs(unit.status)}</td><td>${unit.stationId}</td></tr>`).join("");
+  const unitsBody = document.querySelector<HTMLTableSectionElement>("#units")!;
+  if (unitsBody.innerHTML !== unitsHtml) unitsBody.innerHTML = unitsHtml;
+  const reportsHtml = state.reports.slice().reverse().map(report=>`<article class="report ${report.status}"><h3>${report.titleCs}</h3><p>${report.bodyCs}</p><div class="actions">${report.status==="new"?`<button data-report-read="${report.id}">Přečteno organizátorem</button>`:""}${report.status!=="delivered"?`<button data-report-delivered="${report.id}">Slovně předáno týmu</button>`:`<span class="status">Předáno</span>`}</div></article>`).join("") || `<p class="muted">Žádná hlášení.</p>`;
+  const reports = document.querySelector<HTMLDivElement>("#reports")!;
+  if (reports.innerHTML !== reportsHtml) reports.innerHTML = reportsHtml;
 }
 
-async function refresh() { try { render(await api<TeamPayload>(`/api/team/${teamId}/state`)); } catch(caught) { error=(caught as Error).message; renderLast(); } }
+document.querySelector("#team-map")!.addEventListener("click", event => {
+  const node = (event.target as Element).closest<SVGElement>("[data-node]");
+  if (!node) return;
+  selectedNode = node.dataset.node!;
+  lastMapSignature = "";
+  if (last) patch(last);
+});
+document.querySelector("#reports")!.addEventListener("click", event => {
+  const button = (event.target as Element).closest<HTMLButtonElement>("button");
+  if (button?.dataset.reportRead) void order({action:"reportStatus",reportId:button.dataset.reportRead,status:"read"});
+  if (button?.dataset.reportDelivered) void order({action:"reportStatus",reportId:button.dataset.reportDelivered,status:"delivered"});
+});
+document.querySelector("#add-waypoint")!.addEventListener("click",()=>{if(selectedNode){patrolWaypoints.push(selectedNode);if(last)patch(last);}});
+document.querySelector("#send-scout")!.addEventListener("click",()=>void quoteAndOrder({action:"scout",unitId:(document.querySelector<HTMLSelectElement>("#scout-unit")!).value,destinationNodeId:selectedNode,stayMinutes:Number((document.querySelector<HTMLInputElement>("#scout-stay")!).value)}));
+document.querySelector("#send-patrol")!.addEventListener("click",()=>void quoteAndOrder({action:"patrol",unitId:(document.querySelector<HTMLSelectElement>("#patrol-unit")!).value,waypointNodeIds:patrolWaypoints}));
+document.querySelector("#send-builder")!.addEventListener("click",()=>void quoteAndOrder({action:"construction",unitId:(document.querySelector<HTMLSelectElement>("#builder-unit")!).value,targetNodeId:selectedNode}));
+document.querySelector("#send-transfer")!.addEventListener("click",()=>void quoteAndOrder({action:"transfer",unitId:(document.querySelector<HTMLSelectElement>("#transfer-unit")!).value,destinationStationId:(document.querySelector<HTMLSelectElement>("#transfer-station")!).value}));
+document.querySelector("#recruit")!.addEventListener("click",()=>void order({action:"recruit",type:(document.querySelector<HTMLSelectElement>("#recruit-type")!).value,tierId:(document.querySelector<HTMLSelectElement>("#recruit-tier")!).value}));
+
+async function refresh() {
+  try { patch(await api<TeamPayload>(`/api/team/${teamId}/state`)); }
+  catch (caught) { showError((caught as Error).message); }
+}
+
 void refresh();
 setInterval(()=>void refresh(),2_000);

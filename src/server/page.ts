@@ -26,6 +26,8 @@ svg.map { width:100%; min-height:430px; background:#f7f0dc; border:1px solid #8d
 .station { stroke:#fff; stroke-width:2; }
 .camp { fill:#8c2f26; stroke:#fff; stroke-width:2; }
 .bandit { fill:#191919; }
+.unit { stroke:#fffaf0; stroke-width:1.4; }
+.unit-scout { stroke-dasharray:1 1; }
 .report { border-left:5px solid #6e624d; padding:.75rem; margin:.75rem 0; background:#f7f0dc; white-space:pre-line; }
 .report.new { border-color:#c26c18; }
 .report h3 { font-size:1rem; }
