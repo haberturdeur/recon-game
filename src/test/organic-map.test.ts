@@ -27,10 +27,10 @@ test("organic maps are deterministic, sparse, connected, and cartographic",()=>{
   const different=generateOrganicMap({seed:"different-seed"});
   assert.deepEqual(first,again);
   assert.notDeepEqual(first.nodes,different.nodes);
-  assert.ok(first.nodes.length>=24&&first.nodes.length<120);
+  assert.ok(first.nodes.length>=40&&first.nodes.length<160);
   assert.ok(first.edges.length>=first.nodes.length-1);
   assert.deepEqual(first.nodes.find(node=>node.id===first.defaultBaseNodeId),{id:"P001",x:0,y:0,kind:"poi"});
-  assert.equal(first.nodes.filter(node=>node.kind==="poi").length,24);
+  assert.equal(first.nodes.filter(node=>node.kind==="poi").length,40);
   assert.ok(first.defaultCampNodeId);
   assert.ok([...shortestDistances(first,first.defaultBaseNodeId).values()].every(Number.isFinite));
   assert.equal(first.features?.filter(feature=>feature.kind==="road").length,first.edges.length);
@@ -54,6 +54,18 @@ test("organic maps are deterministic, sparse, connected, and cartographic",()=>{
   }
   const svg=mapSvg({map:first,stations:[]});
   assert.equal((svg.match(/data-node=/g) ?? []).length,first.nodes.length);
+});
+
+test("default POI spacing grows from the centre toward the map edge",()=>{
+  const map=generateOrganicMap({seed:"radial-density"});
+  const pois=map.nodes.filter(node=>node.kind==="poi");
+  const radialDistance=(node:{x:number;y:number})=>Math.hypot(node.x/100,node.y/100)/Math.SQRT2;
+  const nearestSpacing=(node:{id:string;x:number;y:number})=>Math.min(...pois.filter(other=>other.id!==node.id).map(other=>Math.hypot(other.x-node.x,other.y-node.y)));
+  const inner=pois.filter(node=>radialDistance(node)<=.45).map(nearestSpacing);
+  const outer=pois.filter(node=>radialDistance(node)>=.65).map(nearestSpacing);
+  assert.ok(inner.length>=6&&outer.length>=3,"density comparison needs POIs in both radial bands");
+  const average=(values:number[])=>values.reduce((sum,value)=>sum+value,0)/values.length;
+  assert.ok(average(inner)<average(outer)*.75,`expected tighter central spacing, got ${average(inner).toFixed(1)} km versus ${average(outer).toFixed(1)} km`);
 });
 
 test("forest cost changes route growth without blocking the terrain",()=>{

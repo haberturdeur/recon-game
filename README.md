@@ -82,7 +82,7 @@ npm run map:generate -- \
   --seed organic-demo \
   --name "Generovaná krajina" \
   --width 200 --height 200 \
-  --grid 61 --pois 24 --loop-ratio 0.32 \
+  --grid 61 --pois 40 --center-density-bias 2.2 --loop-ratio 0.32 \
   --lakes 3 --mountains 5 --forests 11 \
   --road-reuse 0.38 --forest-cost 1.65
 ```
@@ -91,7 +91,10 @@ The internal grid is not exposed as hundreds of placement choices. Degree-two
 grid cells collapse into road geometry, leaving only POIs, junctions, and dead
 ends as placeable nodes. The generator guarantees connectivity, and displayed
 routes, units, and bandits follow the visible road geometry. Change the seed to
-produce another candidate while keeping all other parameters stable.
+produce another candidate while keeping all other parameters stable. POIs are
+packed more tightly around the central base and become progressively farther
+apart toward the map edges. Set `--center-density-bias 0` for uniform spacing,
+or increase it up to `6` for a steeper centre-to-edge density falloff.
 
 ## OpenStreetMap map
 

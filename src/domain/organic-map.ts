@@ -5,6 +5,7 @@ export interface OrganicMapOptions {
   seed:string; id?:string; name?:string; widthKm?:number; heightKm?:number;
   gridSize?:number; poiCount?:number; loopRatio?:number; lakeCount?:number;
   mountainCount?:number; forestCount?:number; roadReuse?:number; forestCost?:number;
+  centerDensityBias?:number;
 }
 
 type TerrainKind="water"|"mountain"|"forest";
@@ -12,7 +13,7 @@ interface TerrainBlob { feature:MapFeature; kind:TerrainKind; center:Point; radi
 interface GridCell extends Point { index:number; column:number; row:number; blocked:boolean; forest:boolean; localCost:number; }
 interface PoiConnection { a:number; b:number; distanceKm:number; }
 
-const defaults={widthKm:200,heightKm:200,gridSize:61,poiCount:24,loopRatio:.32,lakeCount:3,mountainCount:5,forestCount:11,roadReuse:.38,forestCost:1.65};
+const defaults={widthKm:200,heightKm:200,gridSize:61,poiCount:40,loopRatio:.32,lakeCount:3,mountainCount:5,forestCount:11,roadReuse:.38,forestCost:1.65,centerDensityBias:2.2};
 
 function seedNumber(seed:string):number {
   let value=2_166_136_261;
@@ -110,15 +111,17 @@ function findGridPath(cells:GridCell[],size:number,start:number,end:number,block
   return path;
 }
 
-function selectPois(random:()=>number,cells:GridCell[],size:number,count:number):number[] {
+function selectPois(random:()=>number,cells:GridCell[],size:number,count:number,width:number,height:number,centerDensityBias:number):number[] {
   const center=Math.floor(size/2)*size+Math.floor(size/2); cells[center]!.blocked=false;
   const selected=[center]; const candidates=cells.filter(cell=>!cell.blocked&&cell.column>3&&cell.row>3&&cell.column<size-4&&cell.row<size-4);
   while (selected.length<count) {
     let best=-1; let bestScore=-Infinity;
-    for (let attempt=0;attempt<80;attempt+=1) {
+    for (let attempt=0;attempt<120;attempt+=1) {
       const candidate=candidates[Math.floor(random()*candidates.length)]!; if (selected.includes(candidate.index)) continue;
       const nearest=Math.min(...selected.map(index=>distance(candidate,cells[index]!)));
-      const score=nearest*(candidate.forest?.82:1)*between(random,.92,1.08);
+      const radialDistance=Math.min(1,Math.hypot(candidate.x/(width/2),candidate.y/(height/2))/Math.SQRT2);
+      const localSpacing=1+centerDensityBias*radialDistance**1.7;
+      const score=nearest/localSpacing*(candidate.forest?.82:1)*between(random,.92,1.08);
       if (score>bestScore) { best=candidate.index; bestScore=score; }
     }
     if (best<0) throw new Error("Unable to place requested POIs"); selected.push(best);
@@ -204,14 +207,14 @@ function pathHitsBlocked(points:Point[],blocked:TerrainBlob[]):boolean {
 export function generateOrganicMap(options:OrganicMapOptions):RoadMap {
   const width=options.widthKm??defaults.widthKm; const height=options.heightKm??defaults.heightKm; const size=options.gridSize??defaults.gridSize; const poiCount=options.poiCount??defaults.poiCount;
   const loopRatio=options.loopRatio??defaults.loopRatio; const lakeCount=options.lakeCount??defaults.lakeCount; const mountainCount=options.mountainCount??defaults.mountainCount;
-  const forestCount=options.forestCount??defaults.forestCount; const roadReuse=options.roadReuse??defaults.roadReuse; const forestCost=options.forestCost??defaults.forestCost;
+  const forestCount=options.forestCount??defaults.forestCount; const roadReuse=options.roadReuse??defaults.roadReuse; const forestCost=options.forestCost??defaults.forestCost; const centerDensityBias=options.centerDensityBias??defaults.centerDensityBias;
   if (width<20||height<20) throw new Error("Organic map dimensions must be at least 20 km");
   if (!Number.isInteger(size)||size<15||size>101||size%2===0) throw new Error("Organic map grid size must be an odd integer from 15 to 101");
   if (!Number.isInteger(poiCount)||poiCount<6||poiCount>Math.floor(size*size/10)) throw new Error("Organic map POI count is outside the supported range");
-  if (loopRatio<0||loopRatio>1||roadReuse<=0||roadReuse>1||forestCost<1) throw new Error("Organic map routing parameters are invalid");
+  if (loopRatio<0||loopRatio>1||roadReuse<=0||roadReuse>1||forestCost<1||centerDensityBias<0||centerDensityBias>6) throw new Error("Organic map routing parameters are invalid");
 
   const random=randomGenerator(options.seed); const lakes=terrainBlobs(random,"water",lakeCount,width,height); const mountains=terrainBlobs(random,"mountain",mountainCount,width,height); const forests=terrainBlobs(random,"forest",forestCount,width,height);
-  const blocked=[...lakes,...mountains]; const cells=buildGrid(size,width,height,blocked,forests,random); const pois=selectPois(random,cells,size,poiCount);
+  const blocked=[...lakes,...mountains]; const cells=buildGrid(size,width,height,blocked,forests,random); const pois=selectPois(random,cells,size,poiCount,width,height,centerDensityBias);
   const roadUse=new Map<string,number>(); const roadNeighbors=new Map<number,Set<number>>(); const primary=primaryConnections(pois,cells);
   for (const connection of primary) addPath(findGridPath(cells,size,pois[connection.a]!,pois[connection.b]!,blocked,roadUse,forestCost,roadReuse),roadUse,roadNeighbors);
 
