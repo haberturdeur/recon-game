@@ -12,12 +12,32 @@ export interface Point {
 
 export interface RoadNode extends Point {
   id: string;
+  kind?: "junction" | "poi";
 }
 
 export interface RoadEdge {
   a: string;
   b: string;
   distanceKm: number;
+  geometry?: Point[];
+}
+
+export type MapFeatureKind = "road" | "water" | "mountain" | "forest" | "settlement" | "river";
+
+export interface MapFeature {
+  id: string;
+  kind: MapFeatureKind;
+  points: Point[];
+  closed: boolean;
+  detail?: "major" | "minor";
+}
+
+export interface MapSource {
+  kind: "osm";
+  attribution: string;
+  licenseUrl: string;
+  fetchedAt: string;
+  bbox: [number, number, number, number];
 }
 
 export interface RoadMap {
@@ -26,7 +46,10 @@ export interface RoadMap {
   nodes: RoadNode[];
   edges: RoadEdge[];
   defaultBaseNodeId: string;
+  defaultCampNodeId?: string;
   gridCellKm: number;
+  features?: MapFeature[];
+  source?: MapSource;
 }
 
 export interface DetectionPoint {

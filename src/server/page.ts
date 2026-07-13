@@ -18,15 +18,31 @@ label { display:grid; gap:.25rem; font-size:.9rem; }
 .status { padding:.2rem .5rem; border-radius:1rem; background:#d8cfb9; font-size:.8rem; }
 .error { color:#8c2f26; font-weight:700; min-height:1.4rem; }
 .muted { color:#6e624d; }
-svg.map { width:100%; min-height:430px; background:#f7f0dc; border:1px solid #8d8068; border-radius:8px; touch-action:manipulation; }
+svg.map { width:100%; min-height:430px; background:#f7f0dc; border:1px solid #8d8068; border-radius:8px; touch-action:none; }
 .road { stroke:#514b3f; stroke-width:2.2; }
-.route { stroke:#d18c18; stroke-width:3; stroke-dasharray:5 4; fill:none; opacity:.8; }
-.node { fill:#f7f0dc; stroke:#514b3f; stroke-width:1.5; cursor:pointer; }
+.map-feature { vector-effect:non-scaling-stroke; }
+.map-water { fill:#b9dbe5; stroke:#78aebf; stroke-width:.7; }
+.map-forest { fill:#d7dfbd; stroke:#a8b483; stroke-width:.45; }
+.map-mountain { fill:#c9c0b2; stroke:#918678; stroke-width:.65; }
+.map-settlement { fill:#ddd5c7; stroke:#c4b9a5; stroke-width:.35; }
+.map-river { fill:none; stroke:#78aebf; stroke-width:1; }
+.map-road { fill:none; stroke:#655f53; stroke-linejoin:round; stroke-linecap:round; }
+.map-road.major { stroke:#3f3a32; stroke-width:1.8; }
+.map-road.minor { stroke:#81796b; stroke-width:.9; }
+.map-grid { stroke:#4f4637; stroke-width:.35; opacity:.38; vector-effect:non-scaling-stroke; }
+.map-grid-label { fill:#4f4637; opacity:.65; pointer-events:none; }
+.route { stroke:#d18c18; stroke-width:3; stroke-dasharray:5 4; fill:none; opacity:.8; vector-effect:non-scaling-stroke; }
+.node { fill:#f7f0dc; stroke:#514b3f; stroke-width:1.5; cursor:pointer; vector-effect:non-scaling-stroke; }
+.osm-node { opacity:.42; fill:#81796b; stroke:#fffaf0; stroke-width:.8; }
+.osm-node.osm-junction { opacity:.72; fill:#655f53; stroke:#fffaf0; stroke-width:1; }
+.osm-node.selected { opacity:1; }
 .node.selected { fill:#d18c18; stroke-width:3; }
-.station { stroke:#fff; stroke-width:2; }
-.camp { fill:#8c2f26; stroke:#fff; stroke-width:2; }
+.node.poi-node { fill:#b07132; stroke:#fffaf0; stroke-width:1.2; }
+.node.poi-node.selected { fill:#d18c18; }
+.station { stroke:#fff; stroke-width:2; vector-effect:non-scaling-stroke; }
+.camp { fill:#8c2f26; stroke:#fff; stroke-width:2; vector-effect:non-scaling-stroke; }
 .bandit { fill:#191919; }
-.unit { stroke:#fffaf0; stroke-width:1.4; }
+.unit { stroke:#fffaf0; stroke-width:1.4; vector-effect:non-scaling-stroke; }
 .unit-scout { stroke-dasharray:1 1; }
 .report { border-left:5px solid #6e624d; padding:.75rem; margin:.75rem 0; background:#f7f0dc; white-space:pre-line; }
 .report.new { border-color:#c26c18; }

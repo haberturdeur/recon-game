@@ -1,5 +1,36 @@
+# Dependencies and compiled output
 node_modules/
 dist/
+*.tsbuildinfo
+
+# Generated maps, match state, and runtime artifacts
 data/
+tmp/
+.tmp/
+*.pid
+
+# Test and browser tooling output
+coverage/
+screenshots/
+playwright-report/
+test-results/
+
+# Local configuration
+.env
+.env.*
+!.env.example
+*.local
+
+# Logs
 *.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# Editor and operating-system metadata
 .DS_Store
+.idea/
+.vscode/
+*.swp
+*.swo

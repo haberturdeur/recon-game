@@ -1,4 +1,4 @@
-import { api, mapSvg, phaseCs, storyTime, unitStatusCs, unitTypeCs, type OrganizerContext, type TeamPayload } from "./shared.js";
+import { api, enableMapNavigation, mapAttributionHtml, mapSvg, phaseCs, storyTime, unitStatusCs, unitTypeCs, type OrganizerContext, type TeamPayload } from "./shared.js";
 import { createRequestId } from "./request-id.js";
 
 declare global { var RECON_CONTEXT: OrganizerContext; }
@@ -11,7 +11,7 @@ let lastMapSignature = "";
 
 app.innerHTML = `<header><h1 id="team-name"></h1><span id="phase" class="status"></span><strong id="story-time"></strong></header>
 <main><div id="error" class="error"></div>
-<section class="card"><h2>Mapa pro zadávání rozkazů</h2><p class="muted">Klepnutím vyberte nejbližší bod cesty. Vybráno: <strong id="selected-node">nic</strong></p><div id="team-map"></div></section>
+<section class="card"><h2>Mapa pro zadávání rozkazů</h2><p class="muted">Klepnutím vyberte nejbližší bod cesty. Kolečkem nebo gestem mapu přibližte, tažením posuňte. Vybráno: <strong id="selected-node">nic</strong></p><div id="team-map"></div><small id="map-attribution" class="muted"></small></section>
 <div class="grid">
 <section class="card"><h2>Průzkumník</h2><label>Jednotka<select id="scout-unit"></select></label><label>Doba na místě (minut)<input id="scout-stay" type="number" min="0" value="60"></label><button id="send-scout">Zobrazit a potvrdit rozkaz</button></section>
 <section class="card"><h2>Patrola</h2><label>Jednotka<select id="patrol-unit"></select></label><p>Body: <span id="patrol-waypoints">žádné</span></p><div class="actions"><button class="secondary" id="add-waypoint">Přidat vybraný bod</button><button id="send-patrol">Zobrazit a potvrdit rozkaz</button></div></section>
@@ -66,7 +66,9 @@ function patch(payload: TeamPayload) {
   if (mapSignature !== lastMapSignature) {
     document.querySelector<HTMLDivElement>("#team-map")!.innerHTML = mapSvg({map:state.map,stations:state.stations,routes:activeRoutes,selectedNode});
     lastMapSignature = mapSignature;
+    enableMapNavigation(document.querySelector<HTMLDivElement>("#team-map")!);
   }
+  document.querySelector<HTMLElement>("#map-attribution")!.innerHTML=mapAttributionHtml(state.map);
 
   const available = state.units.filter(unit=>unit.status==="available");
   const unitOptions = (type?: string) => available.filter(unit=>!type||unit.type===type).map(unit=>({value:unit.id,label:`${unit.id} (${unit.tierId})`}));
@@ -91,9 +93,22 @@ function patch(payload: TeamPayload) {
 }
 
 document.querySelector("#team-map")!.addEventListener("click", event => {
+  const container=event.currentTarget as HTMLDivElement;
+  if (container.dataset.suppressMapClick || !last) return;
   const node = (event.target as Element).closest<SVGElement>("[data-node]");
-  if (!node) return;
-  selectedNode = node.dataset.node!;
+  if (node) selectedNode=node.dataset.node!;
+  else {
+    const svg=container.querySelector<SVGSVGElement>("svg.map");
+    const matrix=svg?.getScreenCTM()?.inverse();
+    if (!svg || !matrix) return;
+    const point=svg.createSVGPoint();
+    point.x=(event as MouseEvent).clientX; point.y=(event as MouseEvent).clientY;
+    const local=point.matrixTransform(matrix);
+    selectedNode=last.state.map.nodes.reduce((best,candidate)=>{
+      const distance=Math.hypot(candidate.x-local.x,candidate.y-local.y);
+      return distance<best.distance?{id:candidate.id,distance}:best;
+    },{id:last.state.map.nodes[0]!.id,distance:Infinity}).id;
+  }
   lastMapSignature = "";
   if (last) patch(last);
 });

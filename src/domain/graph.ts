@@ -5,10 +5,98 @@ export interface Route {
   distanceKm: number;
 }
 
+interface Neighbor {
+  id: string;
+  distanceKm: number;
+}
+
 function nodeById(map: RoadMap, id: string) {
   const node = map.nodes.find((candidate) => candidate.id === id);
   if (!node) throw new Error(`Unknown road node: ${id}`);
   return node;
+}
+
+function roadEdge(map:RoadMap,a:string,b:string) {
+  const edge=map.edges.find(candidate=>(candidate.a===a&&candidate.b===b)||(candidate.a===b&&candidate.b===a));
+  if (!edge) throw new Error(`Nodes ${a} and ${b} are not connected`);
+  return edge;
+}
+
+function adjacency(map: RoadMap): Map<string, Neighbor[]> {
+  const result = new Map<string, Neighbor[]>(map.nodes.map((node) => [node.id, []]));
+  for (const edge of map.edges) {
+    result.get(edge.a)?.push({ id: edge.b, distanceKm: edge.distanceKm });
+    result.get(edge.b)?.push({ id: edge.a, distanceKm: edge.distanceKm });
+  }
+  for (const neighbors of result.values()) neighbors.sort((a, b) => a.id.localeCompare(b.id));
+  return result;
+}
+
+class MinHeap {
+  private values: Array<{ id: string; distance: number }> = [];
+
+  push(value: { id: string; distance: number }) {
+    this.values.push(value);
+    let index = this.values.length - 1;
+    while (index > 0) {
+      const parent = Math.floor((index - 1) / 2);
+      if (this.compare(this.values[parent]!, value) <= 0) break;
+      this.values[index] = this.values[parent]!;
+      index = parent;
+    }
+    this.values[index] = value;
+  }
+
+  pop(): { id: string; distance: number } | undefined {
+    const first = this.values[0];
+    const last = this.values.pop();
+    if (!first || !last || this.values.length === 0) return first;
+    let index = 0;
+    while (true) {
+      const left = index * 2 + 1;
+      const right = left + 1;
+      if (left >= this.values.length) break;
+      let child = left;
+      if (right < this.values.length && this.compare(this.values[right]!, this.values[left]!) < 0) child = right;
+      if (this.compare(last, this.values[child]!) <= 0) break;
+      this.values[index] = this.values[child]!;
+      index = child;
+    }
+    this.values[index] = last;
+    return first;
+  }
+
+  get size() { return this.values.length; }
+  private compare(a: { id: string; distance: number }, b: { id: string; distance: number }) {
+    return a.distance - b.distance || a.id.localeCompare(b.id);
+  }
+}
+
+function dijkstra(map: RoadMap, start: string, target?: string) {
+  nodeById(map, start);
+  if (target) nodeById(map, target);
+  const neighbors = adjacency(map);
+  const distances = new Map<string, number>(map.nodes.map((node) => [node.id, Infinity]));
+  const previous = new Map<string, string>();
+  const heap = new MinHeap();
+  distances.set(start, 0);
+  heap.push({ id: start, distance: 0 });
+
+  while (heap.size > 0) {
+    const current = heap.pop()!;
+    if (current.distance !== distances.get(current.id)) continue;
+    if (current.id === target) break;
+    for (const neighbor of neighbors.get(current.id) ?? []) {
+      const alternative = current.distance + neighbor.distanceKm;
+      const known = distances.get(neighbor.id) ?? Infinity;
+      if (alternative < known) {
+        distances.set(neighbor.id, alternative);
+        previous.set(neighbor.id, current.id);
+        heap.push({ id: neighbor.id, distance: alternative });
+      }
+    }
+  }
+  return { distances, previous };
 }
 
 export function pointAtNode(map: RoadMap, nodeId: string): Point {
@@ -23,49 +111,35 @@ export function straightLineKm(map: RoadMap, a: string, b: string): number {
 }
 
 export function edgeDistance(map: RoadMap, a: string, b: string): number {
-  const edge = map.edges.find(
-    (candidate) =>
-      (candidate.a === a && candidate.b === b) ||
-      (candidate.a === b && candidate.b === a),
-  );
-  if (!edge) throw new Error(`Nodes ${a} and ${b} are not connected`);
-  return edge.distanceKm;
+  return roadEdge(map,a,b).distanceKm;
+}
+
+export function edgeGeometry(map:RoadMap,fromNodeId:string,toNodeId:string):Point[] {
+  if (fromNodeId===toNodeId) return [pointAtNode(map,fromNodeId)];
+  const edge=roadEdge(map,fromNodeId,toNodeId);
+  const points=edge.geometry?.length ? edge.geometry : [pointAtNode(map,edge.a),pointAtNode(map,edge.b)];
+  return edge.a===fromNodeId ? points : [...points].reverse();
+}
+
+export function pointAlongEdge(map:RoadMap,fromNodeId:string,toNodeId:string,progress:number):Point {
+  const points=edgeGeometry(map,fromNodeId,toNodeId);
+  if (points.length===1) return {...points[0]!};
+  const lengths=points.slice(1).map((point,index)=>Math.hypot(point.x-points[index]!.x,point.y-points[index]!.y));
+  const total=lengths.reduce((sum,length)=>sum+length,0);
+  let target=Math.max(0,Math.min(1,progress))*total;
+  for (let index=0;index<lengths.length;index+=1) {
+    const segmentLength=lengths[index]!;
+    if (target>segmentLength&&index<lengths.length-1) { target-=segmentLength; continue; }
+    const from=points[index]!; const to=points[index+1]!;
+    const local=segmentLength===0?1:target/segmentLength;
+    return {x:from.x+(to.x-from.x)*local,y:from.y+(to.y-from.y)*local};
+  }
+  return {...points.at(-1)!};
 }
 
 export function shortestRoute(map: RoadMap, start: string, end: string): Route {
-  nodeById(map, start);
-  nodeById(map, end);
-  const distance = new Map<string, number>(map.nodes.map((node) => [node.id, Infinity]));
-  const previous = new Map<string, string>();
-  const unvisited = new Set(map.nodes.map((node) => node.id));
-  distance.set(start, 0);
-
-  while (unvisited.size > 0) {
-    let current: string | undefined;
-    let currentDistance = Infinity;
-    for (const id of unvisited) {
-      const candidate = distance.get(id) ?? Infinity;
-      if (candidate < currentDistance || (candidate === currentDistance && id < (current ?? id))) {
-        current = id;
-        currentDistance = candidate;
-      }
-    }
-    if (current === undefined || currentDistance === Infinity) break;
-    unvisited.delete(current);
-    if (current === end) break;
-
-    for (const edge of map.edges) {
-      const neighbor = edge.a === current ? edge.b : edge.b === current ? edge.a : undefined;
-      if (!neighbor || !unvisited.has(neighbor)) continue;
-      const alternative = currentDistance + edge.distanceKm;
-      if (alternative < (distance.get(neighbor) ?? Infinity)) {
-        distance.set(neighbor, alternative);
-        previous.set(neighbor, current);
-      }
-    }
-  }
-
-  const total = distance.get(end) ?? Infinity;
+  const { distances, previous } = dijkstra(map, start, end);
+  const total = distances.get(end) ?? Infinity;
   if (!Number.isFinite(total)) throw new Error(`No route from ${start} to ${end}`);
   const nodeIds = [end];
   while (nodeIds[0] !== start) {
@@ -74,6 +148,10 @@ export function shortestRoute(map: RoadMap, start: string, end: string): Route {
     nodeIds.unshift(parent);
   }
   return { nodeIds, distanceKm: total };
+}
+
+export function shortestDistances(map: RoadMap, start: string): Map<string, number> {
+  return dijkstra(map, start).distances;
 }
 
 export function joinRoutes(routes: Route[]): Route {

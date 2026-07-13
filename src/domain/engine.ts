@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { applyEvent } from "./events.js";
-import { edgeDistance, pointAtNode, routeThrough, shortestRoute, straightLineKm, type Route } from "./graph.js";
+import { edgeDistance, pointAlongEdge, pointAtNode, routeThrough, shortestDistances, shortestRoute, straightLineKm, type Route } from "./graph.js";
 import { immediateObservationReport, mobileDebrief } from "./reports.js";
 import type {
   BanditJourney, BufferedObservation, Discovery, DomainEvent, DomainEventType,
@@ -387,8 +387,9 @@ export class MatchEngine {
   }
 
   private async startBanditJourney(banditId: string, index: number, departureMinute: number): Promise<void> {
+    const campDistances = shortestDistances(this.state.map, this.state.campNodeId);
     const candidates = this.state.map.nodes.filter((node) => {
-      const distance = shortestRoute(this.state.map, this.state.campNodeId, node.id).distanceKm;
+      const distance = campDistances.get(node.id) ?? Infinity;
       return distance >= this.state.config.banditDestinationMinKm && distance <= this.state.config.banditDestinationMaxKm;
     });
     if (candidates.length === 0) throw new Error("No eligible bandit destinations");
@@ -414,11 +415,9 @@ export class MatchEngine {
     if (segments.length === 0) return { x: 0, y: 0 };
     const segment = this.segmentAt(segments, minute);
     if (!segment) return pointAtNode(this.state.map, minute < segments[0]!.startMinute ? segments[0]!.fromNodeId : segments.at(-1)!.toNodeId);
-    const from = pointAtNode(this.state.map, segment.fromNodeId);
-    const to = pointAtNode(this.state.map, segment.toNodeId);
     const duration = segment.endMinute - segment.startMinute;
     const progress = duration <= 0 ? 1 : Math.max(0, Math.min(1, (minute - segment.startMinute) / duration));
-    return { x: from.x + (to.x - from.x) * progress, y: from.y + (to.y - from.y) * progress };
+    return pointAlongEdge(this.state.map,segment.fromNodeId,segment.toNodeId,progress);
   }
 
   private segmentAt(segments: TrajectorySegment[], minute: number): TrajectorySegment | undefined {

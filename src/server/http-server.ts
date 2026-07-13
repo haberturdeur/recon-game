@@ -65,6 +65,10 @@ export function createReconServer(runtime: MatchRuntime) {
         const contents = await readFile(path.join(currentDirectory, "..", "client", `${asset[1]}.js`));
         response.writeHead(200, { "content-type":"text/javascript; charset=utf-8", "cache-control":"no-store" }); response.end(contents); return;
       }
+      if (url.pathname === "/domain/graph.js") {
+        const contents=await readFile(path.join(currentDirectory,"..","domain","graph.js"));
+        response.writeHead(200,{"content-type":"text/javascript; charset=utf-8","cache-control":"no-store"}); response.end(contents); return;
+      }
       if (url.pathname === "/api/admin/state" && request.method === "GET") {
         json(response, 200, { state: runtime.engine.state, ticksPerSecond: runtime.currentTicksPerSecond, standings: runtime.engine.standings() }); return;
       }

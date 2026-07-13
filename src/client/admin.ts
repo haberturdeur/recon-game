@@ -1,8 +1,9 @@
-import { api, mapSvg, missionTypeCs, phaseCs, storyTime, type AdminPayload } from "./shared.js";
+import { adminOverlaySvg, api, enableMapNavigation, mapAttributionHtml, mapSvg, missionTypeCs, phaseCs, routesSvg, stationsSvg, storyTime, type AdminPayload } from "./shared.js";
 import { createRequestId } from "./request-id.js";
 
 const app = document.querySelector<HTMLDivElement>("#app")!;
 let last: AdminPayload | undefined;
+let renderedMapId = "";
 
 app.innerHTML = `<header><h1>Správa průzkumné hry</h1><span id="phase" class="status"></span><strong id="story-time"></strong></header>
 <main><div id="error" class="error"></div>
@@ -14,7 +15,7 @@ app.innerHTML = `<header><h1>Správa průzkumné hry</h1><span id="phase" class=
   <button data-action="reveal">Odhalit výsledky</button>
   <label>Rychlost simulace<select id="tps">${[0.25,0.5,1,2,5,10,20,50].map(value=>`<option value="${value}">${value} TPS</option>`).join("")}</select></label>
 </div></section>
-<section class="card"><h2>Vševědoucí mapa</h2><div id="admin-map"></div></section>
+<section class="card"><h2>Vševědoucí mapa — <span id="map-name"></span></h2><div id="admin-map"></div><small id="map-attribution" class="muted"></small></section>
 <div class="grid"><section class="card"><h2>Týmy</h2><div id="teams"></div></section>
 <section class="card"><h2>Pořadí objevů</h2><div id="standings"></div></section></div>
 <section class="card"><h2>Aktivní výpravy</h2><table><thead><tr><th>Tým</th><th>Typ</th><th>Návrat</th><th>Cena</th></tr></thead><tbody id="missions"></tbody></table></section>
@@ -45,6 +46,7 @@ function patch(payload: AdminPayload) {
   const state = payload.state;
   document.querySelector("#phase")!.textContent = phaseCs(state.phase);
   document.querySelector("#story-time")!.textContent = storyTime(state.simMinute);
+  document.querySelector("#map-name")!.textContent = state.map.name;
 
   const enabled: Record<string, boolean> = {
     start: state.phase === "draft",
@@ -57,12 +59,18 @@ function patch(payload: AdminPayload) {
   const tps = document.querySelector<HTMLSelectElement>("#tps")!;
   if (Number(tps.value) !== payload.ticksPerSecond) tps.value = String(payload.ticksPerSecond);
 
-  document.querySelector<HTMLDivElement>("#admin-map")!.innerHTML = mapSvg({
-    map:state.map,
-    stations:state.stations,
-    routes:state.missions.filter(mission=>mission.status==="active").map(mission=>mission.routeNodeIds),
-    adminState:state,
-  });
+  const mapContainer=document.querySelector<HTMLDivElement>("#admin-map")!;
+  const activeRoutes=state.missions.filter(mission=>mission.status==="active").map(mission=>mission.routeNodeIds);
+  if (renderedMapId!==state.map.id || !mapContainer.querySelector("svg.map")) {
+    mapContainer.innerHTML=mapSvg({map:state.map,stations:state.stations,routes:activeRoutes,adminState:state});
+    renderedMapId=state.map.id;
+    enableMapNavigation(mapContainer);
+  } else {
+    mapContainer.querySelector<SVGGElement>("[data-map-layer=routes]")!.innerHTML=routesSvg(state.map,activeRoutes);
+    mapContainer.querySelector<SVGGElement>("[data-map-layer=stations]")!.innerHTML=stationsSvg(state.map,state.stations);
+    mapContainer.querySelector<SVGGElement>("[data-map-layer=admin]")!.innerHTML=adminOverlaySvg(state);
+  }
+  document.querySelector<HTMLElement>("#map-attribution")!.innerHTML=mapAttributionHtml(state.map);
   document.querySelector<HTMLDivElement>("#teams")!.innerHTML = state.teams.map(team=>`<p><span style="color:${team.color}">●</span> <a href="/game/${team.id}">${team.displayName}</a> — ${state.units.filter(unit=>unit.teamId===team.id&&unit.status==="available").length} volných jednotek</p>`).join("");
   document.querySelector<HTMLDivElement>("#standings")!.innerHTML = payload.standings.length
     ? `<ol>${payload.standings.map(item=>`<li>${item.rank}. ${item.teamId} — ${storyTime(item.encounteredAtMinute)}</li>`).join("")}</ol>`

@@ -23,6 +23,9 @@ test("LAN HTTP surface separates admin and team projections and accepts orders",
     const requestIdAsset = await fetch(`${base}/assets/request-id.js`);
     assert.equal(requestIdAsset.status,200);
     assert.equal(requestIdAsset.headers.get("cache-control"),"no-store");
+    const graphAsset=await fetch(`${base}/domain/graph.js`);
+    assert.equal(graphAsset.status,200);
+    assert.match(await graphAsset.text(),/pointAlongEdge/);
     await fetch(`${base}/api/admin/action`,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({action:"start",requestId:"start-1"})});
     const tpsResponse = await fetch(`${base}/api/admin/action`,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({action:"setTps",ticksPerSecond:20,requestId:"tps-1"})});
     assert.equal(tpsResponse.status,200);

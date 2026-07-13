@@ -1,0 +1,83 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { mapSvg,routesSvg } from "../client/shared.js";
+import { MatchEngine } from "../domain/engine.js";
+import { pointAlongEdge,shortestDistances } from "../domain/graph.js";
+import { configForMap } from "../domain/map-config.js";
+import { generateOrganicMap } from "../domain/organic-map.js";
+import { defaultConfig,exampleTeams } from "../domain/synthetic-map.js";
+
+function segmentsCross(a:{x:number;y:number},b:{x:number;y:number},c:{x:number;y:number},d:{x:number;y:number}):boolean {
+  const orientation=(first:{x:number;y:number},second:{x:number;y:number},third:{x:number;y:number})=>(second.x-first.x)*(third.y-first.y)-(second.y-first.y)*(third.x-first.x);
+  return orientation(a,b,c)*orientation(a,b,d)<-1e-8&&orientation(c,d,a)*orientation(c,d,b)<-1e-8;
+}
+
+function pointInPolygon(point:{x:number;y:number},polygon:Array<{x:number;y:number}>):boolean {
+  let inside=false;
+  for (let index=0,previous=polygon.length-1;index<polygon.length;previous=index,index+=1) {
+    const a=polygon[index]!; const b=polygon[previous]!;
+    if ((a.y>point.y)!==(b.y>point.y)&&point.x<(b.x-a.x)*(point.y-a.y)/(b.y-a.y)+a.x) inside=!inside;
+  }
+  return inside;
+}
+
+test("organic maps are deterministic, sparse, connected, and cartographic",()=>{
+  const first=generateOrganicMap({seed:"test-seed"});
+  const again=generateOrganicMap({seed:"test-seed"});
+  const different=generateOrganicMap({seed:"different-seed"});
+  assert.deepEqual(first,again);
+  assert.notDeepEqual(first.nodes,different.nodes);
+  assert.ok(first.nodes.length>=24&&first.nodes.length<120);
+  assert.ok(first.edges.length>=first.nodes.length-1);
+  assert.deepEqual(first.nodes.find(node=>node.id===first.defaultBaseNodeId),{id:"P001",x:0,y:0,kind:"poi"});
+  assert.equal(first.nodes.filter(node=>node.kind==="poi").length,24);
+  assert.ok(first.defaultCampNodeId);
+  assert.ok([...shortestDistances(first,first.defaultBaseNodeId).values()].every(Number.isFinite));
+  assert.equal(first.features?.filter(feature=>feature.kind==="road").length,first.edges.length);
+  assert.ok((first.features?.filter(feature=>feature.kind==="road"&&feature.detail==="major").length ?? 0)<first.edges.length/4);
+  assert.ok(first.features?.some(feature=>feature.kind==="forest"));
+  assert.ok(first.features?.some(feature=>feature.kind==="water"));
+  assert.ok(first.features?.some(feature=>feature.kind==="mountain"));
+  const blocked=first.features!.filter(feature=>feature.kind==="water"||feature.kind==="mountain");
+  for (const edge of first.edges) for (let index=1;index<edge.geometry!.length;index+=1) {
+    const from=edge.geometry![index-1]!; const to=edge.geometry![index]!;
+    for (let sample=0;sample<=8;sample+=1) {
+      const point={x:from.x+(to.x-from.x)*sample/8,y:from.y+(to.y-from.y)*sample/8};
+      assert.equal(blocked.some(feature=>pointInPolygon(point,feature.points)),false,"roads must avoid lakes and mountains");
+    }
+  }
+  for (let left=0;left<first.edges.length;left+=1) for (let right=left+1;right<first.edges.length;right+=1) {
+    const a=first.edges[left]!; const b=first.edges[right]!;
+    if ([a.a,a.b].some(nodeId=>nodeId===b.a||nodeId===b.b)) continue;
+    const crosses=a.geometry!.slice(1).some((point,index)=>b.geometry!.slice(1).some((other,otherIndex)=>segmentsCross(a.geometry![index]!,point,b.geometry![otherIndex]!,other)));
+    assert.equal(crosses,false,`roads ${a.a}-${a.b} and ${b.a}-${b.b} must not cross`);
+  }
+  const svg=mapSvg({map:first,stations:[]});
+  assert.equal((svg.match(/data-node=/g) ?? []).length,first.nodes.length);
+});
+
+test("forest cost changes route growth without blocking the terrain",()=>{
+  const cheap=generateOrganicMap({seed:"forest-routing",forestCost:1});
+  const expensive=generateOrganicMap({seed:"forest-routing",forestCost:4});
+  assert.deepEqual(cheap.features?.filter(feature=>feature.kind==="forest"),expensive.features?.filter(feature=>feature.kind==="forest"));
+  assert.notDeepEqual(cheap.edges.map(edge=>edge.geometry),expensive.edges.map(edge=>edge.geometry));
+});
+
+test("generated edge geometry drives routes and movement along curved roads",()=>{
+  const map=generateOrganicMap({seed:"geometry-seed",gridSize:31,poiCount:14});
+  const edge=map.edges.find(candidate=>(candidate.geometry?.length ?? 0)>2)!;
+  const midpoint=pointAlongEdge(map,edge.a,edge.b,.5);
+  const a=map.nodes.find(node=>node.id===edge.a)!; const b=map.nodes.find(node=>node.id===edge.b)!;
+  assert.ok(Math.hypot(midpoint.x-(a.x+b.x)/2,midpoint.y-(a.y+b.y)/2)>.01);
+  const route=routesSvg(map,[[edge.a,edge.b]]);
+  assert.ok((route.match(/,/g) ?? []).length>2);
+});
+
+test("a generated map starts a populated match",async()=>{
+  const map=generateOrganicMap({seed:"playable-seed"});
+  const config=configForMap(map,map.defaultCampNodeId!,defaultConfig);
+  const engine=await MatchEngine.create({id:"organic",seed:"engine",map,config,teams:exampleTeams(),campNodeId:map.defaultCampNodeId!},async()=>{});
+  await engine.start();
+  assert.equal(engine.state.bandits.length,defaultConfig.banditCount);
+  assert.ok(engine.state.bandits.every(journey=>journey.routeNodeIds.length>2));
+});
