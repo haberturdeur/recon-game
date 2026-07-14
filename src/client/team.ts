@@ -10,18 +10,68 @@ let patrolWaypoints: string[] = [];
 let lastMapSignature = "";
 let submittingOrder = false;
 
-app.innerHTML = `<header><h1 id="team-name"></h1><span id="phase" class="status"></span><strong id="story-time"></strong></header>
-<main><div id="error" class="error"></div>
-<section class="card"><h2>Mapa pro zadávání rozkazů</h2><p class="muted">Klepnutím vyberte nejbližší bod cesty. Kolečkem nebo gestem mapu přibližte, tažením posuňte. Vybráno: <strong id="selected-node">nic</strong></p><div id="team-map"></div><small id="map-attribution" class="muted"></small></section>
-<div class="grid">
+const teamStyles = String.raw`
+.team-app { min-width:0; }
+.team-app .team-header { padding:max(.75rem,env(safe-area-inset-top)) max(1rem,env(safe-area-inset-right)) .75rem max(1rem,env(safe-area-inset-left)); }
+.team-app .team-header-meta { display:flex; flex-wrap:wrap; gap:.5rem .75rem; align-items:center; justify-content:flex-end; }
+.team-app .team-main { width:100%; max-width:1440px; padding:clamp(.75rem,2vw,1.5rem); }
+.team-app .team-map-card,.team-app .team-order-card,.team-app .team-data-card { min-width:0; }
+.team-app .team-map-help { margin:.25rem 0 .8rem; line-height:1.45; }
+.team-app .team-map { min-width:0; overflow:hidden; border-radius:8px; }
+.team-app .team-map svg.map { display:block; height:clamp(430px,62vh,760px); min-height:0; }
+.team-app .team-orders { grid-template-columns:repeat(3,minmax(0,1fr)); }
+.team-app .team-order-card button { min-height:44px; }
+.team-app .team-order-card > button { margin-top:auto; }
+.team-app .team-order-card select,.team-app .team-order-card input { width:100%; min-height:44px; }
+.team-app .team-table-wrap { width:100%; overflow-x:auto; overscroll-behavior-inline:contain; }
+.team-app .team-table-wrap table { min-width:580px; }
+.team-app .report { overflow-wrap:anywhere; }
+.team-app button:focus-visible,.team-app select:focus-visible,.team-app input:focus-visible,.team-app a:focus-visible { outline:3px solid #d18c18; outline-offset:2px; }
+@media (max-width:980px) {
+  .team-app .team-orders { grid-template-columns:repeat(2,minmax(0,1fr)); }
+}
+@media (max-width:600px) {
+  .team-app .team-header { align-items:flex-start; flex-wrap:wrap; gap:.45rem .75rem; }
+  .team-app .team-header h1 { flex-basis:100%; font-size:1.05rem; }
+  .team-app .team-header-meta { width:100%; justify-content:space-between; }
+  .team-app .team-main { padding:.65rem max(.65rem,env(safe-area-inset-right)) calc(.9rem + env(safe-area-inset-bottom)) max(.65rem,env(safe-area-inset-left)); gap:.75rem; }
+  .team-app .team-orders { grid-template-columns:minmax(0,1fr); gap:.75rem; }
+  .team-app .team-map-card { padding:.7rem; }
+  .team-app .team-map-card h2 { font-size:1.1rem; }
+  .team-app .team-map svg.map { height:clamp(300px,52vh,500px); }
+  .team-app .team-order-card .actions { display:grid; grid-template-columns:1fr; }
+  .team-app .team-order-card .actions button,.team-app .report .actions button { width:100%; min-height:44px; }
+  .team-app .team-table-wrap { overflow:visible; }
+  .team-app .team-table-wrap table,.team-app .team-table-wrap tbody,.team-app .team-table-wrap tr,.team-app .team-table-wrap td { display:block; width:100%; min-width:0; }
+  .team-app .team-table-wrap thead { position:absolute; width:1px; height:1px; padding:0; margin:-1px; overflow:hidden; clip:rect(0,0,0,0); white-space:nowrap; border:0; }
+  .team-app .team-table-wrap tr { padding:.55rem 0; border-bottom:1px solid #d8cfb9; }
+  .team-app .team-table-wrap td { display:grid; grid-template-columns:minmax(6rem,38%) minmax(0,1fr); gap:.65rem; padding:.28rem 0; border:0; overflow-wrap:anywhere; }
+  .team-app .team-table-wrap td::before { content:attr(data-label); color:#6e624d; font-weight:650; }
+}
+@media (max-width:360px) {
+  .team-app .team-header-meta { align-items:flex-start; flex-direction:column; }
+  .team-app .team-map svg.map { height:280px; }
+}
+@media (prefers-reduced-motion:reduce) {
+  .team-app * { scroll-behavior:auto !important; }
+}
+`;
+
+document.head.insertAdjacentHTML("beforeend", `<style>${teamStyles}</style>`);
+app.className = "team-app";
+
+app.innerHTML = `<header class="team-header"><h1 id="team-name"></h1><div class="team-header-meta"><span id="phase" class="status"></span><strong id="story-time"></strong></div></header>
+<main class="team-main"><div id="error" class="error" role="alert" aria-live="polite"></div>
+<section class="card team-map-card"><h2>Mapa pro zadávání rozkazů</h2><p class="muted team-map-help">Klepnutím vyberte nejbližší bod cesty. Kolečkem nebo gestem mapu přibližte, tažením posuňte. Vybráno: <strong id="selected-node">nic</strong></p><div id="team-map" class="team-map"></div><small id="map-attribution" class="muted"></small></section>
+<div class="grid team-orders">
 <section class="card team-order-card"><h2>Průzkumník</h2><label>Jednotka<select id="scout-unit"></select></label><label>Doba na místě (minut)<input id="scout-stay" type="number" min="0" value="60"></label><button id="send-scout">Zobrazit a potvrdit rozkaz</button></section>
 <section class="card team-order-card"><h2>Patrola</h2><label>Jednotka<select id="patrol-unit"></select></label><p>Body: <span id="patrol-waypoints">žádné</span></p><div class="actions"><button class="secondary" id="add-waypoint">Přidat vybraný bod</button><button id="send-patrol">Zobrazit a potvrdit rozkaz</button></div></section>
 <section class="card team-order-card"><h2>Stavba hlásky</h2><label>Stavební četa<select id="builder-unit"></select></label><button id="send-builder">Zobrazit a potvrdit rozkaz</button></section>
 <section class="card team-order-card"><h2>Přesun jednotky</h2><label>Jednotka<select id="transfer-unit"></select></label><label>Cílová základna<select id="transfer-station"></select></label><button id="send-transfer">Zobrazit a potvrdit rozkaz</button></section>
 <section class="card team-order-card"><h2>Nábor</h2><label>Typ<select id="recruit-type"><option value="scout">Průzkumník</option><option value="patrol">Patrola</option><option value="builder">Stavební četa</option></select></label><label>Úroveň<select id="recruit-tier"><option value="basic">Základní</option><option value="advanced">Pokročilá</option></select></label><button id="recruit">Zahájit nábor</button></section>
 </div>
-<section class="card"><h2>Jednotky</h2><table><thead><tr><th>Jednotka</th><th>Typ</th><th>Stav</th><th>Stanoviště</th></tr></thead><tbody id="units"></tbody></table></section>
-<section class="card"><h2>Hlášení</h2><div id="reports"></div></section>
+<section class="card team-data-card"><h2>Jednotky</h2><div class="team-table-wrap"><table><thead><tr><th>Jednotka</th><th>Typ</th><th>Stav</th><th>Stanoviště</th></tr></thead><tbody id="units"></tbody></table></div></section>
+<section class="card team-data-card"><h2>Hlášení</h2><div id="reports"></div></section>
 </main>`;
 
 function showError(message: string) { document.querySelector<HTMLDivElement>("#error")!.textContent = message; }
@@ -75,7 +125,7 @@ function patch(payload: TeamPayload) {
   if (mapSignature !== lastMapSignature) {
     document.querySelector<HTMLDivElement>("#team-map")!.innerHTML = mapSvg({map:state.map,stations:state.stations,routes:activeRoutes,selectedNode});
     lastMapSignature = mapSignature;
-    enableMapNavigation(document.querySelector<HTMLDivElement>("#team-map")!);
+    enableMapNavigation(document.querySelector<HTMLDivElement>("#team-map")!, { pinchZoom:true });
   }
   document.querySelector<HTMLElement>("#map-attribution")!.innerHTML=mapAttributionHtml(state.map);
 
@@ -97,7 +147,7 @@ function patch(payload: TeamPayload) {
   document.querySelector<HTMLButtonElement>("#send-transfer")!.disabled = !ordersEnabled || available.length===0 || state.stations.length===0;
   document.querySelector<HTMLButtonElement>("#recruit")!.disabled = !ordersEnabled;
 
-  const unitsHtml = state.units.map(unit=>`<tr><td>${unit.id}</td><td>${unitTypeCs(unit.type)}</td><td>${unitStatusCs(unit.status)}</td><td>${unit.stationId}</td></tr>`).join("");
+  const unitsHtml = state.units.map(unit=>`<tr><td data-label="Jednotka">${unit.id}</td><td data-label="Typ">${unitTypeCs(unit.type)}</td><td data-label="Stav">${unitStatusCs(unit.status)}</td><td data-label="Stanoviště">${unit.stationId}</td></tr>`).join("");
   const unitsBody = document.querySelector<HTMLTableSectionElement>("#units")!;
   if (unitsBody.innerHTML !== unitsHtml) unitsBody.innerHTML = unitsHtml;
   const reportsHtml = state.reports.slice().reverse().map(report=>`<article class="report ${report.status}"><h3>${report.titleCs}</h3><p>${report.bodyCs}</p><div class="actions">${report.status==="new"?`<button data-report-read="${report.id}">Přečteno organizátorem</button>`:""}${report.status!=="delivered"?`<button data-report-delivered="${report.id}">Slovně předáno týmu</button>`:`<span class="status">Předáno</span>`}</div></article>`).join("") || `<p class="muted">Žádná hlášení.</p>`;

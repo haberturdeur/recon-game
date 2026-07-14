@@ -146,7 +146,7 @@ export function mapAttributionHtml(map: RoadMap): string {
   return map.source ? `<a href="${map.source.licenseUrl}" target="_blank" rel="noreferrer">${map.source.attribution}</a> — ODbL` : "";
 }
 
-export function enableMapNavigation(container: HTMLElement): void {
+export function enableMapNavigation(container: HTMLElement, options: { pinchZoom?: boolean } = {}): void {
   const svg=container.querySelector<SVGSVGElement>("svg.map");
   if (!svg || svg.dataset.navigationEnabled) return;
   svg.dataset.navigationEnabled="true";
@@ -165,10 +165,46 @@ export function enableMapNavigation(container: HTMLElement): void {
   },{passive:false});
   let lastPoint:{x:number;y:number}|undefined;
   let dragged=false;
-  svg.addEventListener("pointerdown",event=>{lastPoint={x:event.clientX,y:event.clientY};dragged=false;svg.setPointerCapture(event.pointerId);});
-  svg.addEventListener("pointermove",event=>{
-    if (!lastPoint || !svg.hasPointerCapture(event.pointerId)) return;
+  const pointers=new Map<number,{x:number;y:number}>();
+  let pinch:{distance:number;worldX:number;worldY:number;width:number;height:number}|undefined;
+  const pinchState=()=>{
+    const points=[...pointers.values()];
+    if (points.length<2) return undefined;
+    const [a,b]=points;
     const rect=svg.getBoundingClientRect();
+    const centerX=(a!.x+b!.x)/2;
+    const centerY=(a!.y+b!.y)/2;
+    return {
+      distance:Math.hypot(a!.x-b!.x,a!.y-b!.y),
+      worldX:view.x+(centerX-rect.left)/rect.width*view.width,
+      worldY:view.y+(centerY-rect.top)/rect.height*view.height,
+      width:view.width,height:view.height,
+    };
+  };
+  svg.addEventListener("pointerdown",event=>{
+    pointers.set(event.pointerId,{x:event.clientX,y:event.clientY});
+    lastPoint={x:event.clientX,y:event.clientY};dragged=false;svg.setPointerCapture(event.pointerId);
+    if (options.pinchZoom&&pointers.size===2) pinch=pinchState();
+  });
+  svg.addEventListener("pointermove",event=>{
+    if (!svg.hasPointerCapture(event.pointerId)) return;
+    pointers.set(event.pointerId,{x:event.clientX,y:event.clientY});
+    const rect=svg.getBoundingClientRect();
+    if (options.pinchZoom&&pinch&&pointers.size>=2) {
+      const points=[...pointers.values()];
+      const [a,b]=points;
+      const distance=Math.max(1,Math.hypot(a!.x-b!.x,a!.y-b!.y));
+      const scale=pinch.distance/distance;
+      const width=pinch.width*scale;
+      const height=pinch.height*scale;
+      const centerX=(a!.x+b!.x)/2;
+      const centerY=(a!.y+b!.y)/2;
+      setView(pinch.worldX-(centerX-rect.left)/rect.width*width,pinch.worldY-(centerY-rect.top)/rect.height*height,width,height);
+      view=svg.viewBox.baseVal;
+      dragged=true;
+      return;
+    }
+    if (!lastPoint) return;
     const dx=(event.clientX-lastPoint.x)/rect.width*view.width;
     const dy=(event.clientY-lastPoint.y)/rect.height*view.height;
     if (Math.abs(dx)+Math.abs(dy)>view.width/1000) dragged=true;
@@ -178,8 +214,15 @@ export function enableMapNavigation(container: HTMLElement): void {
   });
   svg.addEventListener("pointerup",event=>{
     if (dragged) { container.dataset.suppressMapClick="true"; setTimeout(()=>delete container.dataset.suppressMapClick,0); }
-    lastPoint=undefined;
+    pointers.delete(event.pointerId);
+    pinch=undefined;
+    lastPoint=[...pointers.values()].at(-1);
     if (svg.hasPointerCapture(event.pointerId)) svg.releasePointerCapture(event.pointerId);
+  });
+  svg.addEventListener("pointercancel",event=>{
+    pointers.delete(event.pointerId);
+    pinch=undefined;
+    lastPoint=[...pointers.values()].at(-1);
   });
 }
 
