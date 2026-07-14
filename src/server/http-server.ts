@@ -1,4 +1,4 @@
-import { createHash, timingSafeEqual } from "node:crypto";
+import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import path from "node:path";
@@ -7,8 +7,8 @@ import { configForMap } from "../domain/map-config.js";
 import { generateOrganicMap, type OrganicMapOptions } from "../domain/organic-map.js";
 import { simulatePlayers } from "../domain/player-simulator.js";
 import { resourceKinds } from "../domain/resources.js";
-import type { EconomyConfig, ResourceDeposit, ResourceCost, ResourceStorage, UnitType } from "../domain/types.js";
-import { page } from "./page.js";
+import type { EconomyConfig, ResourceDeposit, ResourceCost, ResourceStorage, TeamConfig, UnitType } from "../domain/types.js";
+import { crossroadsPage, page } from "./page.js";
 import type { MatchRuntime } from "./runtime.js";
 
 const currentDirectory = path.dirname(fileURLToPath(import.meta.url));
@@ -64,8 +64,9 @@ async function depositResources(runtime:MatchRuntime,data:Record<string,unknown>
   if (!rawResources||typeof rawResources!=="object"||Array.isArray(rawResources)) throw new Error("Invalid resource deposit");
   const resources=rawResources as ResourceDeposit;
   const depoId=requiredString(data,"depoId");
+  const teamId=requiredString(data,"teamId");
   await runtime.execute(async engine=>{await engine.idempotent(`depo:${depoId}:${requestId}`,async()=>engine.depositResources(
-    depoId,requiredString(data,"cardUid").replace(/[:-]/g,"").toUpperCase(),requiredNumber(data,"playerNumericId",1,255,true),resources,
+    teamId,depoId,requiredString(data,"cardUid").replace(/[:-]/g,"").toUpperCase(),requiredNumber(data,"playerNumericId",1,255,true),resources,
   ));});
 }
 
@@ -122,11 +123,11 @@ function czechError(error: unknown): string {
   return translations[message] ?? message;
 }
 
-export function createReconServer(runtime: MatchRuntime, options: { resourceBoxToken?: string | undefined } = {}) {
+export function createReconServer(runtime: MatchRuntime, options: { newGameTeams?: TeamConfig[] } = {}) {
   return createServer(async (request, response) => {
     const url = new URL(request.url ?? "/", "http://local");
     try {
-      if (url.pathname === "/") { response.writeHead(302, { location:"/admin" }); response.end(); return; }
+      if (url.pathname === "/") { html(response,crossroadsPage(runtime.engine.state.teams)); return; }
       if (url.pathname === "/admin") { html(response, page("Správa hry", "/assets/admin.js")); return; }
       if (url.pathname === "/depo-mux") { html(response, page("USB hub skladů", "/assets/depo-mux.js")); return; }
       const teamPage = url.pathname.match(/^\/game\/([a-z0-9_-]+)$/);
@@ -190,17 +191,15 @@ export function createReconServer(runtime: MatchRuntime, options: { resourceBoxT
         json(response,200,{ok:true,economy:runtime.engine.state.config.economy}); return;
       }
       if (url.pathname === "/api/world/storage" && request.method === "GET") {
-        if (!boxAuthorized(request,options.resourceBoxToken??process.env.RESOURCE_BOX_TOKEN)) { json(response,401,{error:"unauthorized"}); return; }
-        json(response,200,{sequence:runtime.engine.lastSequence,storage:runtime.engine.state.resourceStorage}); return;
+        const teamId=url.searchParams.get("teamId");
+        json(response,200,{sequence:runtime.engine.lastSequence,...(teamId?{storage:runtime.engine.resourceStorageForTeam(teamId)}:{storageByTeam:runtime.engine.state.resourceStorageByTeam})}); return;
       }
       if (url.pathname === "/api/world/storage" && request.method === "POST") {
-        if (!boxAuthorized(request,options.resourceBoxToken??process.env.RESOURCE_BOX_TOKEN)) { json(response,401,{error:"unauthorized"}); return; }
         const data=await body(request);
         await depositResources(runtime,data);
-        json(response,200,{ok:true,storage:runtime.engine.state.resourceStorage,sequence:runtime.engine.lastSequence}); return;
+        json(response,200,{ok:true,storage:runtime.engine.resourceStorageForTeam(requiredString(data,"teamId")),sequence:runtime.engine.lastSequence}); return;
       }
       if (url.pathname === "/api/world/depo-mux" && request.method === "POST") {
-        if (!boxAuthorized(request,options.resourceBoxToken??process.env.RESOURCE_BOX_TOKEN)) { json(response,401,{error:"unauthorized"}); return; }
         const data=await body(request);
         if (!Array.isArray(data.messages)||data.messages.length<1||data.messages.length>64) throw new Error("Mux requires 1-64 messages");
         const responses=[];
@@ -217,7 +216,7 @@ export function createReconServer(runtime: MatchRuntime, options: { resourceBoxT
             if (!team) throw new Error("Unknown team");
             if (type==="deposit") await depositResources(runtime,message);
             else if (type!=="status") throw new Error("Unknown mux message type");
-            responses.push({messageId,depoId,ok:true,sequence:runtime.engine.lastSequence,storage:runtime.engine.state.resourceStorage,team:{id:team.id,displayName:team.displayName,color:team.color}});
+            responses.push({messageId,depoId,ok:true,sequence:runtime.engine.lastSequence,storage:runtime.engine.resourceStorageForTeam(teamId),team:{id:team.id,displayName:team.displayName,color:team.color}});
           } catch (caught) {
             responses.push({messageId,ok:false,error:czechError(caught)});
           }
@@ -247,6 +246,15 @@ export function createReconServer(runtime: MatchRuntime, options: { resourceBoxT
           seed:`${preview.map.id}:${teamId}`,
         });
         json(response,200,{result}); return;
+      }
+      if (url.pathname==="/api/admin/storage"&&request.method==="POST") {
+        const data=await body(request); const teamId=requiredString(data,"teamId"); const requestId=requiredString(data,"requestId");
+        const raw=data.resources;
+        if (!raw||typeof raw!=="object"||Array.isArray(raw)) throw new Error("Invalid resource storage");
+        const values=raw as Record<string,unknown>;
+        const resources=Object.fromEntries(resourceKinds.map(resource=>[resource,requiredNumber(values,resource,0,Number.MAX_SAFE_INTEGER,true)])) as ResourceStorage;
+        await runtime.execute(async engine=>{await engine.idempotent(requestId,async()=>engine.setTeamResourceStorage(teamId,resources));});
+        json(response,200,{ok:true,teamId,storage:runtime.engine.resourceStorageForTeam(teamId)}); return;
       }
       if (url.pathname === "/api/admin/action" && request.method === "POST") {
         const data = await body(request); const requestId = requiredString(data, "requestId");
@@ -289,7 +297,7 @@ export function createReconServer(runtime: MatchRuntime, options: { resourceBoxT
             } else if (action === "pause") await engine.pause();
             else if (action === "resume") await engine.resume(); else if (action === "end") await engine.end();
             else if (action === "reveal") await engine.reveal();
-            else if (action === "newGame") await engine.resetForNewGame();
+            else if (action === "newGame") await engine.resetForNewGame(options.newGameTeams);
             else if (action === "banditAdd") await engine.addBanditToRecovery();
             else if (action === "banditDispatch") await engine.dispatchRecoveringBanditNow(requiredString(data,"banditId"));
             else if (action === "banditRemove") await engine.removeRecoveringBandit(requiredString(data,"banditId"));
@@ -337,11 +345,4 @@ export function createReconServer(runtime: MatchRuntime, options: { resourceBoxT
       json(response, 400, { error:czechError(caught) });
     }
   });
-}
-
-function boxAuthorized(request:IncomingMessage,expected:string|undefined):boolean {
-  const header=request.headers.authorization;
-  if (!expected||!header?.startsWith("Bearer ")) return false;
-  const supplied=Buffer.from(header.slice(7)); const wanted=Buffer.from(expected);
-  return supplied.length===wanted.length&&timingSafeEqual(supplied,wanted);
 }

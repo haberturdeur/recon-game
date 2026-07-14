@@ -4,6 +4,7 @@ import { baseRoundTripKm, defaultMovementSpeedsForMap, defaultRoundTripRealMinut
 import type { BanditJourney, MatchState, Mission, Point, ResourceStorage, RoadMap, SourceType, Station } from "../domain/types.js";
 
 const resourceKinds:Array<keyof ResourceStorage>=["provisions","silver","gold","stone","cut_stone","lumber","hardwood"];
+const resourceLabels:Record<keyof ResourceStorage,string>={provisions:"Zásoby",silver:"Stříbro",gold:"Zlato",stone:"Kámen",cut_stone:"Opracovaný kámen",lumber:"Řezivo",hardwood:"Tvrdé dřevo"};
 
 const app = document.querySelector<HTMLDivElement>("#app")!;
 let last: AdminPayload | undefined;
@@ -20,6 +21,7 @@ const hiddenMissionRouteIds=new Set<string>();
 let adminRouteSignature="";
 let highlightedMissionRoute="";
 let banditActionPending=false;
+let storageRosterSignature="";
 
 const range=(label:string,key:string,minimum:number,maximum:number,step:number,value:number,unit="",scale=1)=>`<label>${label}<span class="range-control"><input data-map-option="${key}" data-output-unit="${unit}" data-output-scale="${scale}" type="range" min="${minimum}" max="${maximum}" step="${step}" value="${value}"><output data-map-output="${key}">${value*scale}${unit}</output></span></label>`;
 
@@ -39,7 +41,8 @@ app.innerHTML = `<div class="admin-shell">
   <label>Rychlost simulace<select id="tps">${[0.25,0.5,1,2,5,10,20,50].map(value=>`<option value="${value}">${value} TPS</option>`).join("")}</select></label>
 </div></div></details>
 <details class="admin-panel" id="economy-controls" open><summary>Sklad a hospodářství</summary><div class="admin-panel-content">
-  <div id="resource-storage" class="metrics"></div>
+  <h3>Sklady týmů</h3><p class="muted compact">Zadejte přesný nový stav skladu a uložte jej pro vybraný tým.</p>
+  <div id="team-resource-storage" class="depo-device-grid"></div>
   <div class="actions"><a class="button-link" href="/depo-mux" target="_blank" rel="noopener">Otevřít USB hub skladů</a></div>
   <h3>Ceny náboru</h3><div class="speed-control-grid">
     <label>Průzkumník<input data-economy="scout-currency" type="number" min="0" step="1"></label>
@@ -180,6 +183,44 @@ async function saveEconomy() {
     document.querySelector("#economy-status")!.textContent="Ceny uloženy.";
     await refresh();
   } catch (caught) { showError((caught as Error).message); }
+}
+
+function renderTeamResourceStorage(state:MatchState):void {
+  const container=document.querySelector<HTMLDivElement>("#team-resource-storage")!;
+  const signature=state.teams.map(team=>team.id).join("|");
+  if (signature!==storageRosterSignature) {
+    storageRosterSignature=signature;
+    container.innerHTML=state.teams.map(team=>`<article class="card" data-team-storage="${team.id}" style="border-left:8px solid ${team.color}"><h4>${team.displayName}</h4><div class="speed-control-grid">${resourceKinds.map(resource=>`<label>${resourceLabels[resource]}<input data-storage-resource="${resource}" type="number" min="0" step="1"></label>`).join("")}</div><div class="actions"><button data-save-team-storage="${team.id}">Uložit sklad</button><span class="muted" data-storage-status></span></div></article>`).join("");
+  }
+  for (const team of state.teams) {
+    const card=container.querySelector<HTMLElement>(`[data-team-storage="${team.id}"]`)!;
+    const storage=state.resourceStorageByTeam[team.id];
+    if (!storage) continue;
+    for (const resource of resourceKinds) {
+      const input=card.querySelector<HTMLInputElement>(`[data-storage-resource="${resource}"]`)!;
+      if (document.activeElement!==input&&input.dataset.dirty!=="true") input.value=String(storage[resource]);
+    }
+  }
+}
+
+async function saveTeamResourceStorage(teamId:string):Promise<void> {
+  const card=document.querySelector<HTMLElement>(`[data-team-storage="${teamId}"]`)!;
+  const button=card.querySelector<HTMLButtonElement>("[data-save-team-storage]")!;
+  const status=card.querySelector<HTMLElement>("[data-storage-status]")!;
+  try {
+    button.disabled=true; status.textContent="Ukládám…"; showError("");
+    const resources=Object.fromEntries(resourceKinds.map(resource=>{
+      const input=card.querySelector<HTMLInputElement>(`[data-storage-resource="${resource}"]`)!;
+      const value=Number(input.value);
+      if (!Number.isSafeInteger(value)||value<0) throw new Error(`${resourceLabels[resource]} musí být nezáporné celé číslo.`);
+      return [resource,value];
+    })) as ResourceStorage;
+    await api("/api/admin/storage",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({requestId:createRequestId(),teamId,resources})});
+    card.querySelectorAll<HTMLInputElement>("[data-storage-resource]").forEach(input=>delete input.dataset.dirty);
+    status.textContent="Sklad uložen.";
+    await refresh();
+  } catch (caught) { status.textContent=""; showError((caught as Error).message); }
+  finally { button.disabled=false; }
 }
 
 type GenerationSettings={seed:string;widthKm:number;heightKm:number;gridSize:number;poiCount:number;centerDensityBias:number;thirdConnectionRatio:number;loopRatio:number;lakeCount:number;mountainCount:number;forestCount:number;roadReuse:number;forestCost:number};
@@ -564,8 +605,7 @@ function patch(payload: AdminPayload) {
     for (const [key,value] of Object.entries(values)) document.querySelector<HTMLInputElement>(`[data-economy=${key}]`)!.value=String(value);
     economyControlsInitialized=true;
   }
-  const resourceLabels={provisions:"Zásoby",silver:"Stříbro",gold:"Zlato",stone:"Kámen",cut_stone:"Opracovaný kámen",lumber:"Řezivo",hardwood:"Tvrdé dřevo"};
-  document.querySelector("#resource-storage")!.innerHTML=Object.entries(state.resourceStorage).map(([resource,quantity])=>`<div><small>${resourceLabels[resource as keyof typeof resourceLabels]}</small><strong>${quantity}</strong></div>`).join("");
+  renderTeamResourceStorage(state);
   renderSpeedEstimates();
   populateDetectionTeams(payload);
   renderDetectionPreview();
@@ -615,6 +655,8 @@ function patch(payload: AdminPayload) {
 document.querySelectorAll<HTMLButtonElement>("[data-action]").forEach(button => button.addEventListener("click", () => void action(button.dataset.action!)));
 document.querySelector<HTMLSelectElement>("#tps")!.addEventListener("change", event => void setTps(Number((event.currentTarget as HTMLSelectElement).value)));
 document.querySelector<HTMLButtonElement>("#save-economy")!.addEventListener("click",()=>void saveEconomy());
+document.querySelector<HTMLDivElement>("#team-resource-storage")!.addEventListener("input",event=>{const input=(event.target as HTMLElement).closest<HTMLInputElement>("[data-storage-resource]");if(input)input.dataset.dirty="true";});
+document.querySelector<HTMLDivElement>("#team-resource-storage")!.addEventListener("click",event=>{const button=(event.target as HTMLElement).closest<HTMLButtonElement>("[data-save-team-storage]");if(button)void saveTeamResourceStorage(button.dataset.saveTeamStorage!);});
 document.querySelectorAll<HTMLInputElement>("[data-map-option]").forEach(input=>input.addEventListener("input",()=>{updateRangeLabels();markGenerationSettingsChanged();}));
 document.querySelector<HTMLInputElement>("#bandit-count")!.addEventListener("input",event=>{document.querySelector<HTMLOutputElement>("#bandit-count-output")!.value=(event.currentTarget as HTMLInputElement).value;});
 document.querySelector<HTMLInputElement>("#generator-seed")!.addEventListener("input",markGenerationSettingsChanged);

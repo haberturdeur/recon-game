@@ -39,7 +39,7 @@ try {
   });
 }
 runtime.startClock();
-const server = createReconServer(runtime, { resourceBoxToken:process.env.RESOURCE_BOX_TOKEN });
+const server = createReconServer(runtime,{newGameTeams:exampleTeams()});
 server.listen(port, "0.0.0.0", () => {
   const addresses = Object.values(os.networkInterfaces()).flat().filter((item) => item?.family === "IPv4" && !item.internal).map((item) => `http://${item!.address}:${port}/admin`);
   console.log(`Recon Game běží na http://localhost:${port}/admin`);

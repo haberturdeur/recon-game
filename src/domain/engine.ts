@@ -4,11 +4,11 @@ import { edgeDistance, pointAlongEdge, pointAtNode, routeThrough, shortestDistan
 import { immediateObservationReport, mobileDebrief } from "./reports.js";
 import {
   addResourceCosts, allocateResourceCost, allocationIsEntirelyPremium, defaultEconomyConfig,
-  emptyResourceStorage, resourceKinds, validateResourceCost,
+  emptyResourceStorage, normalizeTeamResourceStorage, resourceKinds, validateResourceCost,
 } from "./resources.js";
 import type {
   Bait, BanditJourney, BufferedObservation, Discovery, DomainEvent, DomainEventType,
-  EconomyConfig, MatchState, Mission, Point, ResourceCost, ResourceDeposit, SourceType, Station,
+  EconomyConfig, MatchState, Mission, Point, ResourceCost, ResourceDeposit, ResourceStorage, SourceType, Station,
   TeamView, TrajectorySegment, Unit, UnitType,
 } from "./types.js";
 
@@ -44,7 +44,9 @@ function initialMatchState(input:CreateMatchInput):MatchState {
   return {
     id: input.id, seed: input.seed, phase: "draft", simMinute: input.config.initialStoryMinute,
     map: structuredClone(input.map), config: structuredClone(input.config), teams: structuredClone(input.teams), campNodeId: input.campNodeId,
-    resourceStorage:emptyResourceStorage(),stations,baits:[],units,missions:[],bandits:[],reports:[],discoveries:[],detectionKeys:[],campEncounterKeys:[],processedIdempotencyKeys:[],nextId:1,
+    resourceStorage:emptyResourceStorage(),
+    resourceStorageByTeam:normalizeTeamResourceStorage(input.teams.map(team=>team.id),undefined,undefined),
+    stations,baits:[],units,missions:[],bandits:[],reports:[],discoveries:[],detectionKeys:[],campEncounterKeys:[],processedIdempotencyKeys:[],nextId:1,
   };
 }
 
@@ -68,6 +70,7 @@ export class MatchEngine {
   static recover(state: MatchState, sink: EventSink, sequence: number): MatchEngine {
     state.baits??=[];
     state.resourceStorage??=emptyResourceStorage();
+    state.resourceStorageByTeam=normalizeTeamResourceStorage(state.teams.map(team=>team.id),state.resourceStorageByTeam,state.resourceStorage);
     state.config.economy??=defaultEconomyConfig();
     state.config.banditInitialActiveFraction??=.5;
     if (state.bandits.some(journey=>!("teamId" in journey))) {
@@ -109,7 +112,13 @@ export class MatchEngine {
     await this.commit("match.economyConfigured", structuredClone(input));
   }
 
-  async depositResources(depoId: string, cardUid: string, playerNumericId: number, resources: ResourceDeposit): Promise<void> {
+  resourceStorageForTeam(teamId:string):ResourceStorage {
+    this.team(teamId);
+    return this.state.resourceStorageByTeam[teamId]!;
+  }
+
+  async depositResources(teamId:string,depoId: string, cardUid: string, playerNumericId: number, resources: ResourceDeposit): Promise<void> {
+    this.team(teamId);
     if (!/^[a-z][a-z0-9_]{0,63}$/.test(depoId)) throw new Error("Invalid depo ID");
     if (!/^[0-9A-F]{8,20}$/.test(cardUid)) throw new Error("Invalid card UID");
     if (!Number.isInteger(playerNumericId) || playerNumericId < 1 || playerNumericId > 255) throw new Error("Invalid player numeric ID");
@@ -118,7 +127,13 @@ export class MatchEngine {
     for (const [resource, quantity] of entries) {
       if (!resourceKinds.includes(resource as typeof resourceKinds[number]) || !Number.isInteger(quantity) || quantity! < 1 || quantity! > 255) throw new Error("Invalid resource deposit");
     }
-    await this.commit("resources.deposited", { depoId, cardUid, playerNumericId, resources: structuredClone(resources) });
+    await this.commit("resources.deposited", { teamId,depoId, cardUid, playerNumericId, resources: structuredClone(resources) });
+  }
+
+  async setTeamResourceStorage(teamId:string,resources:ResourceStorage):Promise<void> {
+    this.team(teamId);
+    for (const resource of resourceKinds) if (!Number.isSafeInteger(resources[resource])||resources[resource]<0) throw new Error("Invalid resource storage");
+    await this.commit("resources.adjusted",{teamId,resources:structuredClone(resources)});
   }
 
   async idempotent<T>(key: string, operation: () => Promise<T>): Promise<T | undefined> {
@@ -150,11 +165,11 @@ export class MatchEngine {
   async end(): Promise<void> { if (!(["running", "paused"] as const).includes(this.state.phase as "running" | "paused")) throw new Error("Match cannot end now"); await this.commit("match.ended", {}); }
   async reveal(): Promise<void> { this.requirePhase("ended"); await this.commit("match.revealed", {}); }
 
-  async resetForNewGame():Promise<void> {
+  async resetForNewGame(teams:MatchState["teams"]=this.state.teams):Promise<void> {
     if (!(this.state.phase==="ended"||this.state.phase==="revealed")) throw new Error("A new game can only be prepared after the current game has ended");
     const state=initialMatchState({
       id:this.state.id,seed:`${this.state.id}:game:${this.sequence+1}`,map:this.state.map,
-      config:this.state.config,teams:this.state.teams,campNodeId:this.state.campNodeId,
+      config:this.state.config,teams,campNodeId:this.state.campNodeId,
     });
     await this.commit("match.reset",{state});
   }
@@ -313,7 +328,7 @@ export class MatchEngine {
     if (type === "patrol" && !this.state.config.patrolTiers[tierId]) throw new Error("Unknown patrol tier");
     if (type === "scout" && !this.state.config.scoutTiers[tierId]) throw new Error("Unknown scout tier");
     const requestedAdvanced = tierId === "advanced";
-    const resourceSpend = allocateResourceCost(this.state.resourceStorage, this.state.config.economy.recruitmentCosts[type], requestedAdvanced && type !== "builder");
+    const resourceSpend = allocateResourceCost(this.resourceStorageForTeam(teamId), this.state.config.economy.recruitmentCosts[type], requestedAdvanced && type !== "builder");
     if (type === "builder") tierId = "standard";
     else tierId = allocationIsEntirelyPremium(resourceSpend) ? "advanced" : "basic";
     const unit: Unit = {
@@ -349,7 +364,7 @@ export class MatchEngine {
     const team = this.team(teamId);
     const result: TeamView = {
       id: this.state.id, phase: this.state.phase, simMinute: this.state.simMinute, map: this.state.map, team,
-      economy: this.state.config.economy, resourceStorage: this.state.resourceStorage,
+      economy: this.state.config.economy, resourceStorage: this.resourceStorageForTeam(teamId),
       stations: this.state.stations.filter((item) => item.teamId === teamId),
       units: this.state.units.filter((item) => item.teamId === teamId),
       missions: this.state.missions.filter((item) => item.teamId === teamId).map((mission) => ({ ...mission, bufferedObservations: [] })),
@@ -397,7 +412,7 @@ export class MatchEngine {
     this.requireRunning();
     const travelCost = Math.ceil(input.route.distanceKm * input.rate);
     const resourceCost = addResourceCosts({ provisions: travelCost }, input.extraCost ?? {});
-    const resourceSpend = allocateResourceCost(this.state.resourceStorage, resourceCost);
+    const resourceSpend = allocateResourceCost(this.resourceStorageForTeam(input.teamId), resourceCost);
     const mission: Mission = {
       id: this.newId("mission"), teamId: input.teamId, unitId: input.unit.id, type: input.type,
       originStationId: input.station.id, routeNodeIds: input.route.nodeIds, segments: input.segments,

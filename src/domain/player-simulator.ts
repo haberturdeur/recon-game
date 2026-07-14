@@ -225,7 +225,7 @@ async function dispatchUnit(input:{
   if (input.unit.type==="scout") {
     const tier=input.engine.state.config.scoutTiers[input.unit.tierId]!;
     const stayMinutes=input.policy==="intelligence"?(tier.maxStayMinutes??0):1;
-    const choice=chooseTarget({...common,coverageByTarget:input.coverageByType.scout,durationByTarget:durationByTarget("scout",stayMinutes),affordableTarget:target=>canAfford(input.engine.state.resourceStorage,input.engine.quoteScout(input.unit.teamId,input.unit.id,target.id,stayMinutes).resourceCost)});
+    const choice=chooseTarget({...common,coverageByTarget:input.coverageByType.scout,durationByTarget:durationByTarget("scout",stayMinutes),affordableTarget:target=>canAfford(input.engine.resourceStorageForTeam(input.unit.teamId),input.engine.quoteScout(input.unit.teamId,input.unit.id,target.id,stayMinutes).resourceCost)});
     if (!choice) return false;
     const mission=await input.engine.dispatchScout(input.unit.teamId,input.unit.id,choice.target.id,stayMinutes);
     choice.useful.forEach(id=>input.reserved.add(id));
@@ -236,10 +236,10 @@ async function dispatchUnit(input:{
     const waypointIds:string[]=[]; const coveredByMission=new Set<string>();
     for (let index=0;index<3;index+=1) {
       const localReserved=new Set([...input.reserved,...coveredByMission]);
-      const choice=chooseTarget({...common,reserved:localReserved,coverageByTarget:input.coverageByType.patrol,durationByTarget:durationByTarget("patrol"),affordableTarget:target=>canAfford(input.engine.state.resourceStorage,input.engine.quotePatrol(input.unit.teamId,input.unit.id,[...waypointIds,target.id]).resourceCost)});
+      const choice=chooseTarget({...common,reserved:localReserved,coverageByTarget:input.coverageByType.patrol,durationByTarget:durationByTarget("patrol"),affordableTarget:target=>canAfford(input.engine.resourceStorageForTeam(input.unit.teamId),input.engine.quotePatrol(input.unit.teamId,input.unit.id,[...waypointIds,target.id]).resourceCost)});
       if (!choice) break;
       const tentative=[...waypointIds,choice.target.id];
-      if (!canAfford(input.engine.state.resourceStorage,input.engine.quotePatrol(input.unit.teamId,input.unit.id,tentative).resourceCost)) break;
+      if (!canAfford(input.engine.resourceStorageForTeam(input.unit.teamId),input.engine.quotePatrol(input.unit.teamId,input.unit.id,tentative).resourceCost)) break;
       waypointIds.push(choice.target.id); choice.useful.forEach(id=>coveredByMission.add(id));
     }
     if (waypointIds.length===0) return false;
@@ -255,7 +255,7 @@ async function dispatchUnit(input:{
     const baitInProgress=input.engine.state.missions.some(mission=>mission.teamId===input.unit.teamId&&mission.type==="bait"&&mission.status==="active");
     const activeBait=input.engine.state.baits.some(bait=>bait.teamId===input.unit.teamId&&bait.status==="active");
     const baitTarget=input.engine.state.stations.filter(station=>station.teamId===input.unit.teamId&&station.kind==="outpost").find(station=>{
-      try { return canAfford(input.engine.state.resourceStorage,input.engine.quoteBait(input.unit.teamId,input.unit.id,station.nodeId).resourceCost); } catch { return false; }
+      try { return canAfford(input.engine.resourceStorageForTeam(input.unit.teamId),input.engine.quoteBait(input.unit.teamId,input.unit.id,station.nodeId).resourceCost); } catch { return false; }
     });
     if (!baitInProgress&&!activeBait&&baitTarget) {
       const mission=await input.engine.dispatchBait(input.unit.teamId,input.unit.id,baitTarget.nodeId);
@@ -267,7 +267,7 @@ async function dispatchUnit(input:{
       ...input.engine.state.stations.filter(station=>station.teamId===input.unit.teamId).map(station=>station.nodeId),
       ...input.engine.state.missions.filter(mission=>mission.teamId===input.unit.teamId&&mission.type==="construction"&&mission.status==="active").flatMap(mission=>mission.segments.filter(segment=>segment.mode==="build").map(segment=>segment.toNodeId)),
     ]);
-    const target=constructionTargets.filter(candidate=>!occupied.has(candidate.id)&&canAfford(input.engine.state.resourceStorage,input.engine.quoteConstruction(input.unit.teamId,input.unit.id,candidate.id).resourceCost)).sort((a,b)=>{
+    const target=constructionTargets.filter(candidate=>!occupied.has(candidate.id)&&canAfford(input.engine.resourceStorageForTeam(input.unit.teamId),input.engine.quoteConstruction(input.unit.teamId,input.unit.id,candidate.id).resourceCost)).sort((a,b)=>{
       const score=(nodeId:string)=>(input.intelligencePriority?.get(nodeId)??1)/Math.max(1,constructionDuration.get(nodeId)??Infinity);
       return score(b.id)-score(a.id)||a.id.localeCompare(b.id);
     })[0];
@@ -279,7 +279,7 @@ async function dispatchUnit(input:{
     input.plans.set(mission.id,{coverageAtMinute:build.endMinute,campNodeIds});
     return true;
   }
-  const choice=chooseTarget({...common,candidates:constructionTargets,coverageByTarget:reachable,durationByTarget:constructionDuration,affordableTarget:target=>canAfford(input.engine.state.resourceStorage,input.engine.quoteConstruction(input.unit.teamId,input.unit.id,target.id).resourceCost)});
+  const choice=chooseTarget({...common,candidates:constructionTargets,coverageByTarget:reachable,durationByTarget:constructionDuration,affordableTarget:target=>canAfford(input.engine.resourceStorageForTeam(input.unit.teamId),input.engine.quoteConstruction(input.unit.teamId,input.unit.id,target.id).resourceCost)});
   if (!choice) return false;
   const mission=await input.engine.dispatchConstruction(input.unit.teamId,input.unit.id,choice.target.id);
   const build=mission.segments.find(segment=>segment.mode==="build")!;
@@ -303,17 +303,18 @@ async function runTrial(options:SimulationOptions,model:SimulationModel,policy:S
   },async()=>undefined);
   const resourceIncomePerRealMinute=resourceIncomeScenarioIndex===null?null:options.resourceIncomeScenarios[resourceIncomeScenarioIndex]!;
   const unlimitedResources=resourceIncomePerRealMinute===null;
-  engine.state.resourceStorage=unlimitedResources
+  engine.state.resourceStorageByTeam[team.id]=unlimitedResources
     ? Object.fromEntries(resourceKinds.map(kind=>[kind,1_000_000_000])) as ResourceStorage
     : emptyResourceStorage();
-  const startingResources=structuredClone(engine.state.resourceStorage);
-  const accrual=resourceIncomePerRealMinute?createResourceAccrual(()=>engine.state.resourceStorage,resourceIncomePerRealMinute,options.ticksPerSecond):undefined;
+  const teamStorage=()=>engine.resourceStorageForTeam(team.id);
+  const startingResources=structuredClone(teamStorage());
+  const accrual=resourceIncomePerRealMinute?createResourceAccrual(teamStorage,resourceIncomePerRealMinute,options.ticksPerSecond):undefined;
   await engine.start();
 
   const startMinute=engine.state.simMinute;
   const maximumMinute=startMinute+options.maxRealMinutes*60*options.ticksPerSecond;
   const resourceResult=()=>{
-    const remaining=structuredClone(engine.state.resourceStorage);
+    const remaining=structuredClone(teamStorage());
     const available=unlimitedResources?startingResources:accrual!.credited;
     return {resourcesSpent:resourceDifference(available,remaining),resourcesRemaining:unlimitedResources?null:remaining};
   };
@@ -323,7 +324,7 @@ async function runTrial(options:SimulationOptions,model:SimulationModel,policy:S
     while (engine.state.simMinute<maximumMinute&&!engine.state.reports.some(report=>reportContainsCamp(report.structured))) {
       if (!dispatched&&engine.state.simMinute>=nextDecisionMinute) {
         const quote=engine.quoteScout(team.id,scout.id,campNodeId,1);
-        if (canAfford(engine.state.resourceStorage,quote.resourceCost)) { await engine.dispatchScout(team.id,scout.id,campNodeId,1); dispatched=true; }
+        if (canAfford(teamStorage(),quote.resourceCost)) { await engine.dispatchScout(team.id,scout.id,campNodeId,1); dispatched=true; }
         nextDecisionMinute+=decisionIntervalRealMinutes*60*options.ticksPerSecond;
       }
       await engine.tick(1); accrual?.tick();
@@ -355,7 +356,7 @@ async function runTrial(options:SimulationOptions,model:SimulationModel,policy:S
       const scoutTier=Object.values(engine.state.config.scoutTiers).sort((a,b)=>(b.maxStayMinutes??0)-(a.maxStayMinutes??0))[0]?.id??"basic";
       const tierId=recruitedType==="scout"&&policy==="intelligence"?scoutTier:recruitedType==="scout"?"basic":"standard";
       const premiumOnly=recruitedType!=="builder"&&tierId==="advanced";
-      if (canAfford(engine.state.resourceStorage,engine.state.config.economy.recruitmentCosts[recruitedType],premiumOnly)) {
+      if (canAfford(teamStorage(),engine.state.config.economy.recruitmentCosts[recruitedType],premiumOnly)) {
         await engine.recruit(team.id,recruitedType,tierId); unitsBought+=1;
       }
       nextPurchase+=purchaseIntervalRealMinutes*60*options.ticksPerSecond;

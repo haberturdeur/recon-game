@@ -205,7 +205,9 @@ export interface MatchState {
   simMinute: number;
   map: RoadMap;
   config: GameConfig;
+  /** @deprecated Kept only for replaying saves created before team inventories. */
   resourceStorage: ResourceStorage;
+  resourceStorageByTeam: Record<string, ResourceStorage>;
   teams: TeamConfig[];
   campNodeId: string;
   stations: Station[];
@@ -236,6 +238,7 @@ export type DomainEventType =
   | "mission.completed"
   | "mission.cancelled"
   | "resources.deposited"
+  | "resources.adjusted"
   | "outpost.activated"
   | "bait.activated"
   | "bait.assigned"

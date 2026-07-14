@@ -12,7 +12,7 @@ test("JSONL plus snapshot recovery returns a running match as paused", async () 
     id: "recovery", seed: "seed", map: syntheticMap,
     config: { ...structuredClone(defaultConfig), banditCount: 0 }, teams: exampleTeams(), campNodeId: "E2",
   });
-  await runtime.execute((engine)=>engine.depositResources("test_depo","04A1B2C3",1,{provisions:255}));
+  await runtime.execute((engine)=>engine.depositResources("modra","test_depo","04A1B2C3",1,{provisions:255}));
   await runtime.execute((engine) => engine.start());
   await runtime.execute((engine) => engine.dispatchPatrol("modra", "patrol-modra-1", ["N1"]));
   await runtime.close();
@@ -46,7 +46,7 @@ test("idempotency keys survive event replay", async () => {
     id: "idempotency", seed: "seed", map: syntheticMap,
     config: { ...structuredClone(defaultConfig), banditCount: 0 }, teams: exampleTeams(), campNodeId: "E2",
   });
-  await runtime.execute((engine)=>engine.depositResources("test_depo","04A1B2C3",1,{provisions:255}));
+  await runtime.execute((engine)=>engine.depositResources("modra","test_depo","04A1B2C3",1,{provisions:255}));
   await runtime.execute((engine) => engine.idempotent("start", () => engine.start()));
   await runtime.execute((engine) => engine.idempotent("patrol-order", () => engine.dispatchPatrol("modra", "patrol-modra-1", ["N1"])));
   await runtime.execute((engine) => engine.idempotent("patrol-order", () => engine.dispatchPatrol("modra", "patrol-modra-1", ["S1"])));

@@ -565,20 +565,22 @@ locked orders retain the cost recorded in their event.
 
 Depo boxes do not join the LAN. They connect by USB serial to an organizer PC
 and speak the line-oriented `RECON/1` protocol. The organizer opens
-`/depo-mux` in a Web Serial capable browser, may attach multiple DEPO ports,
-and supplies `RESOURCE_BOX_TOKEN` only to that page. The page batches status
-and deposit messages through authenticated `POST /api/world/depo-mux`; each
+`/depo-mux` in a Web Serial capable browser and may attach multiple DEPO ports.
+The page batches status and deposit messages through unauthenticated
+`POST /api/world/depo-mux`; each
 message carries a DEPO ID and receives an independent response, so one bad or
 disconnected box does not block the others. The older direct storage endpoint
 remains available for diagnostics and compatibility, but production DEPO
-firmware contains no HTTP client, server URL, Wi-Fi credentials, or bearer token.
+firmware contains no HTTP client, server URL, or Wi-Fi credentials. The storage
+endpoints intentionally have no authentication on the trusted game LAN.
 The hub assigns every stable DEPO ID to a configured team and retains the
 mapping in organizer-browser local storage. Unassigned boxes may report HELLO
 but cannot deposit resources. Every successful status response includes the
 team ID, display name, and RGB color; the hub sends the ID and color back over
 the originating serial port and the box applies them to its display. Multiple
-DEPO boxes may be assigned to the same team. Resource storage itself remains
-the match-wide shared store.
+DEPO boxes may be assigned to the same team. Each team has an independent
+resource store; deposits and order costs affect only the assigned team. The
+admin may replace any team's seven resource quantities with an audited event.
 
 The card's world payload uses two eight-byte banks. Each bank is:
 

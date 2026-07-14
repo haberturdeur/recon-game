@@ -1,6 +1,10 @@
 import type { Bait, DomainEvent, MatchState, Mission, Report, Station, Unit, BanditJourney, Discovery, BufferedObservation, GameConfig, RoadMap } from "./types.js";
 import { defaultEconomyConfig, normalizeResourceState, spendResources } from "./resources.js";
 
+function resourceStorageForTeam(state:MatchState,teamId:string):MatchState["resourceStorage"] {
+  return state.resourceStorageByTeam?.[teamId]??state.resourceStorage;
+}
+
 export function applyEvent(current: MatchState | undefined, event: DomainEvent): MatchState {
   if (event.type === "match.created"||event.type==="match.reset") {
     const payload=event.type==="match.reset"?(event.payload as {state:MatchState}).state:event.payload as MatchState;
@@ -52,7 +56,7 @@ export function applyEvent(current: MatchState | undefined, event: DomainEvent):
     case "match.revealed": state.phase = "revealed"; break;
     case "mission.dispatched": {
       const payload = event.payload as { mission: Mission; resourceSpend?: Parameters<typeof spendResources>[1] };
-      if (payload.resourceSpend) spendResources(state.resourceStorage, payload.resourceSpend);
+      if (payload.resourceSpend) spendResources(resourceStorageForTeam(state,payload.mission.teamId), payload.resourceSpend);
       const mission = structuredClone(payload.mission);
       state.missions.push(mission);
       const unit = state.units.find((candidate) => candidate.id === mission.unitId);
@@ -94,17 +98,24 @@ export function applyEvent(current: MatchState | undefined, event: DomainEvent):
       break;
     }
     case "resources.deposited": {
-      const payload = event.payload as { resources: Partial<Record<keyof MatchState["resourceStorage"], number>> };
+      const payload = event.payload as { teamId?:string;resources: Partial<Record<keyof MatchState["resourceStorage"], number>> };
+      const storage=payload.teamId?resourceStorageForTeam(state,payload.teamId):state.resourceStorage;
       for (const [resource, quantity] of Object.entries(payload.resources)) if (quantity !== undefined) {
         const key = resource as keyof MatchState["resourceStorage"];
-        if (!Number.isSafeInteger(quantity) || quantity < 1 || quantity > 255 || state.resourceStorage[key] > Number.MAX_SAFE_INTEGER - quantity) throw new Error("Invalid resource deposit");
-        state.resourceStorage[key] += quantity;
+        if (!Number.isSafeInteger(quantity) || quantity < 1 || quantity > 255 || storage[key] > Number.MAX_SAFE_INTEGER - quantity) throw new Error("Invalid resource deposit");
+        storage[key] += quantity;
       }
+      break;
+    }
+    case "resources.adjusted": {
+      const payload=event.payload as {teamId:string;resources:MatchState["resourceStorage"]};
+      if (!state.resourceStorageByTeam?.[payload.teamId]) throw new Error("Unknown team");
+      state.resourceStorageByTeam[payload.teamId]=normalizeResourceState(payload.resources);
       break;
     }
     case "unit.recruitmentStarted": {
       const payload = event.payload as { unit: Unit; resourceSpend?: Parameters<typeof spendResources>[1] };
-      if (payload.resourceSpend) spendResources(state.resourceStorage, payload.resourceSpend);
+      if (payload.resourceSpend) spendResources(resourceStorageForTeam(state,payload.unit.teamId), payload.resourceSpend);
       state.units.push(structuredClone(payload.unit));
       break;
     }

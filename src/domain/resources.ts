@@ -37,6 +37,18 @@ export function normalizeResourceState(storage: ResourceStorage | undefined): Re
   return normalized;
 }
 
+export function normalizeTeamResourceStorage(
+  teamIds: string[],
+  storageByTeam: Record<string, ResourceStorage> | undefined,
+  legacyStorage: ResourceStorage | undefined,
+): Record<string, ResourceStorage> {
+  const legacy=normalizeResourceState(legacyStorage);
+  return Object.fromEntries(teamIds.map(teamId=>[
+    teamId,
+    normalizeResourceState(storageByTeam?.[teamId]??legacy),
+  ]));
+}
+
 export function validateResourceCost(cost: ResourceCost, label: string): void {
   for (const [material, quantity] of Object.entries(cost)) {
     if (!costMaterials.includes(material as CostMaterial)) throw new Error(`Unknown cost material ${material}`);

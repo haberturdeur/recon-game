@@ -62,19 +62,20 @@ The admin interface includes a runtime speed selector from 0.25 to 50 TPS. Each
 tick still represents one simulated minute; changing TPS only changes how fast
 real time drives the simulation. TPS resets to 1 after a server restart.
 
-The shared resource store tracks Wild West supplies as seven card counters:
+Each team has a separate resource store tracking seven Wild West card counters:
 provisions, silver, gold, stone, cut stone, lumber, and hardwood. The admin's
 **Sklad a hospodářství** panel shows live totals and can change recruitment,
 outpost, and travel prices during a running match. Travel spends provisions;
 patrol/scout recruitment spends silver or gold; outposts spend stone and lumber.
-Configure `RESOURCE_BOX_TOKEN`, then open `http://localhost:8787/depo-mux` in a
-Web Serial capable browser on the organizer PC. DEPO boxes communicate only
+Open `http://localhost:8787/depo-mux` in a Web Serial capable browser on the
+organizer PC. DEPO boxes communicate only
 over USB; the page can connect multiple boxes, assigns every stable DEPO ID to
 one of the configured teams, and forwards their batched, idempotent requests
-through `POST /api/world/depo-mux`. The assignment is retained in browser local
-storage. Status replies include the selected team's color, which is applied to
-the physical box display. The bearer token stays on the organizer PC and is
-never stored in box firmware.
+through `POST /api/world/depo-mux`. Deposits and order costs affect only the
+assigned team's inventory. The assignment is retained in browser local storage.
+Status replies include the selected team's color, which is applied to
+the physical box display. The local LAN storage endpoints intentionally require
+no authentication.
 
 During preparation, **Rychlosti pohybu** configures separate movement speeds
 for scouts, patrols, builders, and bandits in kilometres per simulated hour.

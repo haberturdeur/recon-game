@@ -3,10 +3,10 @@ import test from "node:test";
 import { MatchEngine, replayEvents } from "../domain/engine.js";
 import { defaultMovementSpeedsForMap } from "../domain/map-config.js";
 import { defaultConfig, exampleTeams, syntheticMap } from "../domain/synthetic-map.js";
-import type { DomainEvent, GameConfig } from "../domain/types.js";
+import type { DomainEvent, GameConfig, MatchState } from "../domain/types.js";
 
 async function fund(engine:MatchEngine) {
-  await engine.depositResources("test_depo","04A1B2C3",1,{provisions:255,silver:255,gold:255,stone:255,cut_stone:255,lumber:255,hardwood:255});
+  for (const team of engine.state.teams) await engine.depositResources(team.id,`test_depo_${team.id}`,"04A1B2C3",1,{provisions:255,silver:255,gold:255,stone:255,cut_stone:255,lumber:255,hardwood:255});
 }
 
 async function createEngine(configChanges: Partial<GameConfig> = {}, campNodeId = "E2") {
@@ -41,17 +41,18 @@ test("runtime economy charges storage atomically and premium payment creates pre
   });
   const advanced=await engine.recruit("modra","scout","advanced");
   assert.equal(advanced.tierId,"advanced");
-  assert.equal(engine.state.resourceStorage.gold,243);
+  assert.equal(engine.resourceStorageForTeam("modra").gold,243);
   const standard=await engine.recruit("modra","scout","basic");
   assert.equal(standard.tierId,"basic");
-  assert.equal(engine.state.resourceStorage.silver,243);
-  const beforeProvisions=engine.state.resourceStorage.provisions;
+  assert.equal(engine.resourceStorageForTeam("modra").silver,243);
+  const beforeProvisions=engine.resourceStorageForTeam("modra").provisions;
   const mission=await engine.dispatchPatrol("modra","patrol-modra-1",["E1"]);
-  assert.equal(engine.state.resourceStorage.provisions,beforeProvisions-mission.travelCost);
-  const beforeStone=engine.state.resourceStorage.stone; const beforeLumber=engine.state.resourceStorage.lumber;
+  assert.equal(engine.resourceStorageForTeam("modra").provisions,beforeProvisions-mission.travelCost);
+  const beforeStone=engine.resourceStorageForTeam("modra").stone; const beforeLumber=engine.resourceStorageForTeam("modra").lumber;
   await engine.dispatchConstruction("modra","builder-modra-1","E1");
-  assert.equal(engine.state.resourceStorage.stone,beforeStone-20);
-  assert.equal(engine.state.resourceStorage.lumber,beforeLumber-10);
+  assert.equal(engine.resourceStorageForTeam("modra").stone,beforeStone-20);
+  assert.equal(engine.resourceStorageForTeam("modra").lumber,beforeLumber-10);
+  assert.equal(engine.resourceStorageForTeam("cervena").provisions,255,"blue spending must not affect red storage");
 });
 
 test("patrol is locked, priced for its closed route, discovers camp, and reports on return", async () => {
@@ -249,11 +250,21 @@ test("admin can manage logical bandits while they are in recovery and replay the
 
 test("domain events replay into the same durable state", async () => {
   const { engine, events } = await createEngine({ banditCount: 0 });
+  await engine.setTeamResourceStorage("cervena",{provisions:1,silver:2,gold:3,stone:4,cut_stone:5,lumber:6,hardwood:7});
   await engine.start();
   const mission = await engine.dispatchScout("modra", "scout-modra-1", "N1", 0);
   await engine.tick(mission.endsAtMinute - engine.state.simMinute);
   const replayed = replayEvents(events);
   assert.deepEqual(replayed, engine.state);
+});
+
+test("legacy shared storage is copied into every team inventory on recovery",async()=>{
+  const {engine}=await createEngine({banditCount:0});
+  const legacy=structuredClone(engine.state) as Omit<MatchState,"resourceStorageByTeam">&{resourceStorageByTeam?:MatchState["resourceStorageByTeam"]};
+  delete legacy.resourceStorageByTeam;
+  legacy.resourceStorage={provisions:9,silver:8,gold:7,stone:6,cut_stone:5,lumber:4,hardwood:3};
+  const recovered=MatchEngine.recover(legacy as MatchState,async()=>undefined,1);
+  for (const team of recovered.state.teams) assert.deepEqual(recovered.resourceStorageForTeam(team.id),legacy.resourceStorage);
 });
 
 test("movement speeds are configurable and durable only during preparation", async () => {

@@ -26,22 +26,19 @@ app.innerHTML=`<header><h1>USB hub skladu</h1><span id="secure-status" class="st
 <main>
   <section class="card"><h2>Pripojeni</h2>
     <p class="muted">Kazde DEPO pripojte pres USB a priradte mu tym. Tlacitko muzete pouzit opakovane; vsechny porty sdileji tento hub a jeden serverovy endpoint.</p>
-    <div class="row"><label>Token skladu<input id="mux-token" type="password" autocomplete="off"></label>
-      <button id="save-token">Ulozit token</button><button id="add-depo">Pripojit dalsi DEPO</button></div>
+    <div class="row"><button id="add-depo">Pripojit dalsi DEPO</button></div>
     <div id="mux-error" class="error"></div>
   </section>
   <section class="card"><h2>Pripojena DEPA</h2><div id="depo-devices" class="depo-device-grid"></div></section>
-  <section class="card"><h2>Stav spolecneho skladu</h2><div id="mux-storage" class="metrics"></div></section>
+  <section class="card"><h2>Stav naposledy aktivniho tymoveho skladu</h2><div id="mux-storage" class="metrics"></div></section>
   <section class="card"><h2>Provoz</h2><pre id="mux-log" class="mux-log"></pre></section>
 </main>`;
 
-const tokenInput=document.querySelector<HTMLInputElement>("#mux-token")!;
 const errorBox=document.querySelector<HTMLElement>("#mux-error")!;
 const devicesBox=document.querySelector<HTMLElement>("#depo-devices")!;
 const storageBox=document.querySelector<HTMLElement>("#mux-storage")!;
 const logBox=document.querySelector<HTMLElement>("#mux-log")!;
 const secureStatus=document.querySelector<HTMLElement>("#secure-status")!;
-tokenInput.value=sessionStorage.getItem("recon-depo-token")??"";
 
 const resourceLabels:Record<keyof ResourceStorage,string>={
   provisions:"Zasoby",silver:"Stribro",gold:"Zlato",stone:"Kamen",
@@ -197,10 +194,8 @@ function enqueue(device:HubDevice,message:MuxMessage):void {
 async function flush():Promise<void> {
   const batch=pending;pending=[];
   if(!batch.length)return;
-  const token=tokenInput.value.trim();
   try {
-    if(!token)throw new Error("Nejprve ulozte token skladu");
-    const response=await fetch("/api/world/depo-mux",{method:"POST",headers:{"content-type":"application/json",authorization:`Bearer ${token}`},body:JSON.stringify({messages:batch.map(item=>item.message)})});
+    const response=await fetch("/api/world/depo-mux",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({messages:batch.map(item=>item.message)})});
     const payload=await response.json() as {responses?:MuxResponse[];error?:string};
     if(!response.ok||!payload.responses)throw new Error(payload.error??`Server vratil ${response.status}`);
     for(const item of batch) {
@@ -235,7 +230,6 @@ async function connect(port:SerialPortLike):Promise<void> {
   try{await device.start();}catch(error){device.status="Nelze otevrit";device.lastActivity=(error as Error).message;errorBox.textContent=device.lastActivity;render();}
 }
 
-document.querySelector("#save-token")!.addEventListener("click",()=>{sessionStorage.setItem("recon-depo-token",tokenInput.value.trim());errorBox.textContent="";log("Token ulozen pro tuto zalozku");});
 document.querySelector("#add-depo")!.addEventListener("click",async()=>{try{if(!navigator.serial)throw new Error("Tento prohlizec nepodporuje Web Serial");await connect(await navigator.serial.requestPort());}catch(error){errorBox.textContent=(error as Error).message;}});
 devicesBox.addEventListener("click",event=>{const button=(event.target as HTMLElement).closest<HTMLElement>("[data-close-port]");const device=devices.find(item=>item.id===button?.dataset.closePort);if(device)void device.close();});
 devicesBox.addEventListener("change",event=>{const select=(event.target as HTMLElement).closest<HTMLSelectElement>("[data-team-port]");const device=devices.find(item=>item.id===select?.dataset.teamPort);if(device&&select)device.assignTeam(select.value);});

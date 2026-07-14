@@ -148,3 +148,23 @@ export function page(title: string, script: string, context: Record<string, stri
   const serialized = JSON.stringify(context).replaceAll("<", "\\u003c");
   return `<!doctype html><html lang="cs"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title}</title><style>${styles}</style></head><body><div id="app"></div><script>globalThis.RECON_CONTEXT=${serialized}</script><script type="module" src="${script}"></script></body></html>`;
 }
+
+function escapeHtml(value:string):string {
+  return value.replace(/[&<>"']/g,character=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"})[character]!);
+}
+
+export function crossroadsPage(teams:Array<{id:string;displayName:string;color:string}>):string {
+  const teamLinks=teams.map(team=>`<a class="card crossroads-link" href="/game/${encodeURIComponent(team.id)}"><span class="crossroads-dot" style="background:${escapeHtml(team.color)}"></span><span><strong>${escapeHtml(team.displayName)}</strong><small>Organizátor týmu</small></span></a>`).join("");
+  return `<!doctype html><html lang="cs"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Recon Game</title><style>${styles}
+.crossroads { min-height:100vh; align-content:center; max-width:920px; }
+.crossroads-title { text-align:center; }
+.crossroads-title h1 { margin:.2rem 0; font-size:clamp(1.8rem,6vw,3rem); }
+.crossroads-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(230px,1fr)); gap:var(--layout-space); }
+.crossroads-link { display:flex; gap:.8rem; align-items:center; color:inherit; text-decoration:none; transition:transform .12s,border-color .12s; }
+.crossroads-link:hover,.crossroads-link:focus-visible { transform:translateY(-2px); border-color:#334c3b; outline:3px solid #d18c18; outline-offset:2px; }
+.crossroads-link strong,.crossroads-link small { display:block; }
+.crossroads-link small { margin-top:.25rem; color:#6e624d; }
+.crossroads-dot { width:1.15rem; height:1.15rem; flex:none; border-radius:50%; border:2px solid #fffaf0; box-shadow:0 0 0 1px #8d8068; }
+.crossroads-system { border-top:2px solid #d8cfb9; padding-top:var(--layout-space); }
+</style></head><body><main class="crossroads"><section class="crossroads-title"><p class="muted">Místní herní síť</p><h1>Recon Game</h1><p>Vyberte rozhraní, které chcete otevřít.</p></section><section class="crossroads-grid crossroads-system"><a class="card crossroads-link" href="/admin"><span>⚙️</span><span><strong>Správa hry</strong><small>Mapa, průběh hry a nastavení</small></span></a><a class="card crossroads-link" href="/depo-mux"><span>📦</span><span><strong>USB hub skladů</strong><small>Web Serial a endpoint <code>/api/world/depo-mux</code></small></span></a></section><section><h2>Týmy</h2><div class="crossroads-grid">${teamLinks}</div></section></main></body></html>`;
+}
