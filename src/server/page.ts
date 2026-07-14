@@ -7,6 +7,8 @@ header h1 { font-size:1.15rem; margin:0; flex:1; }
 main { max-width:1200px; margin:auto; padding:1rem; display:grid; gap:1rem; }
 .grid { display:grid; gap:1rem; grid-template-columns:repeat(auto-fit,minmax(290px,1fr)); }
 .card { background:#fffaf0; border:1px solid #b8aa8d; border-radius:10px; padding:1rem; box-shadow:0 2px 8px #3d342319; }
+.team-order-card { display:flex; flex-direction:column; gap:.75rem; align-items:stretch; }
+.team-order-card h2,.team-order-card p,.team-order-card .actions { margin:0; }
 h2,h3 { margin:.1rem 0 .8rem; }
 button,select,input { font:inherit; padding:.55rem .65rem; border:1px solid #8d8068; border-radius:6px; background:white; }
 button { cursor:pointer; background:#334c3b; color:white; border-color:#334c3b; }
