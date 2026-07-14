@@ -205,8 +205,10 @@ from dispatch until its locked mission completes. Units may transfer between
 friendly bases by traveling the road network. Newly recruited units appear at
 the central base after a configurable simulated recruitment delay.
 
-Recruitment authorization and cost are external. The simulation records the
-request, delay, completion, unit, and station.
+Recruitment consumes the configured amount of shared currency when it starts.
+Silver is consumed before gold for a basic request. An advanced request requires
+gold; a basic request paid entirely in gold also produces an advanced unit.
+Patrols and scouts support basic and advanced tiers. Builders remain standard.
 
 Only stationary scouts at their destination, patrols, and active static
 structures perform detection.
@@ -235,7 +237,8 @@ travel_cost = ceil(total_road_km * rate[unit_type][tier])
 
 Rounding happens once, after the whole journey is calculated. A one-way transfer
 uses its actual one-way distance and the transferred unit's type/tier rate. The
-system quotes and records cost but does not hold balances or collect payment.
+system deducts that many provisions atomically when the mission is committed.
+A rejected or duplicate command consumes nothing.
 
 ### Patrol
 
@@ -268,6 +271,9 @@ system quotes and records cost but does not hold balances or collect payment.
 - The target must be a road point whose shortest route is within that station's
   deployment limit.
 - Travel time and cost use the full outbound-and-return route.
+- Starting construction atomically consumes the configured stone and lumber
+  cost in addition to travel provisions. Standard stone/lumber is used before
+  cut stone/hardwood.
 - On arrival, the party builds for a configured duration.
 - The outpost activates when building completes; the party then returns to its
   origin.
@@ -402,6 +408,7 @@ The normal lifecycle is:
 
 ```text
 draft -> running <-> paused -> ended -> revealed
+                       ended/revealed -> draft (new game)
 ```
 
 There is one admin start action and no organizer readiness gate or countdown.
@@ -414,6 +421,11 @@ the admin interface is reopened; start and balance simulation reuse it without
 running the generator again.
 Only one match ticks at a time, but the installation stores multiple match
 archives.
+
+After a match has ended, the admin may create a new game. This records a reset
+event, retains the completed game in the append-only history, and establishes a
+clean draft with a new seed. The previous map preview remains available as the
+starting point for the next setup.
 
 Normal configuration is locked at start. Logged emergency overrides may change
 it during play. Ending stops the simulation; revealing makes the hidden camp,
@@ -436,6 +448,8 @@ Named reusable presets contain at least:
 - patrol tiers: waypoint cap and travel-cost rate;
 - scout tiers: maximum stay time and travel-cost rate;
 - builder and other unit travel-cost rates;
+- scout, patrol, and builder recruitment costs;
+- outpost stone and lumber costs;
 - central-base and outpost deployment limits;
 - structure, patrol, and scout camp-search radii;
 - scout travel versus on-site search radii;
@@ -540,9 +554,47 @@ demonstrate all of the following:
   history.
 - Ending and revealing exposes omniscient results only through the admin flow.
 
-## 15. Deliberately deferred work
+## 15. Resource storage and cards
 
-- Resource balances, inventory, payment, and construction materials.
+The match owns one shared, event-sourced store. Its physical counters are
+`provisions`, `silver`, `gold`, `stone`, `cut_stone`, `lumber`, and `hardwood`.
+Travel consumes provisions; recruitment consumes silver/gold; outpost construction
+consumes stone/cut stone and lumber/hardwood. Admins may change recruitment,
+construction, and per-kilometre travel costs during any match phase. Existing
+locked orders retain the cost recorded in their event.
+
+Depo boxes do not join the LAN. They connect by USB serial to an organizer PC
+and speak the line-oriented `RECON/1` protocol. The organizer opens
+`/depo-mux` in a Web Serial capable browser, may attach multiple DEPO ports,
+and supplies `RESOURCE_BOX_TOKEN` only to that page. The page batches status
+and deposit messages through authenticated `POST /api/world/depo-mux`; each
+message carries a DEPO ID and receives an independent response, so one bad or
+disconnected box does not block the others. The older direct storage endpoint
+remains available for diagnostics and compatibility, but production DEPO
+firmware contains no HTTP client, server URL, Wi-Fi credentials, or bearer token.
+The hub assigns every stable DEPO ID to a configured team and retains the
+mapping in organizer-browser local storage. Unassigned boxes may report HELLO
+but cannot deposit resources. Every successful status response includes the
+team ID, display name, and RGB color; the hub sends the ID and color back over
+the originating serial port and the box applies them to its display. Multiple
+DEPO boxes may be assigned to the same team. Resource storage itself remains
+the match-wide shared store.
+
+The card's world payload uses two eight-byte banks. Each bank is:
+
+```text
+revision | provisions | silver | gold | stone | cut_stone | lumber | hardwood
+```
+
+The inactive bank's seven counters are written first and its wrapping revision
+byte last. The newer modular revision is authoritative, so interrupted writes
+leave the previous bank valid. A successful mux response is returned to the
+originating USB port before the box subtracts the acknowledged counters. The
+request ID is derived from card UID, world revision, and the counter snapshot;
+retries and firmware restarts therefore do not double-credit an unchanged card.
+
+## 16. Deliberately deferred work
+
 - Player-facing software.
 - Team authentication on the controlled LAN.
 - Combat, blocking, sabotage, bandit reactions, or camp relocation.

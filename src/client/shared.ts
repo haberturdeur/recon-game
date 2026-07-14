@@ -7,6 +7,11 @@ export function storyTime(totalMinutes: number): string {
   return `${day}. den, ${Math.floor(minuteOfDay / 60).toString().padStart(2, "0")}:${Math.floor(minuteOfDay % 60).toString().padStart(2, "0")}`;
 }
 
+export function realSecondsCs(simMinutes:number,ticksPerSecond:number):string {
+  const safeTps=Number.isFinite(ticksPerSecond)&&ticksPerSecond>0?ticksPerSecond:1;
+  return `${Math.max(0,Math.ceil(simMinutes/safeTps))} s`;
+}
+
 export const phaseCs = (phase: string) => ({draft:"příprava",running:"hra běží",paused:"pozastaveno",ended:"ukončeno",revealed:"výsledky odhaleny"}[phase] ?? phase);
 export const unitTypeCs = (type: string) => ({scout:"průzkumník",patrol:"patrola",builder:"stavební četa"}[type] ?? type);
 export const unitStatusCs = (status: string) => ({available:"volná",mission:"na výpravě",recruiting:"ve výcviku"}[status] ?? status);
@@ -44,7 +49,7 @@ function mapDisplayDimension(map: RoadMap): number {
 }
 
 export function mapSvg(input: {
-  map:RoadMap;stations:Station[];teams?:TeamConfig[];baits?:Bait[];routes?:Array<string[]|MapRoute>;selectedNode?:string;adminState?:MatchState;
+  map:RoadMap;stations:Station[];teams?:TeamConfig[];baits?:Bait[];routes?:Array<string[]|MapRoute>;selectedNode?:string;adminState?:MatchState;ticksPerSecond?:number;
 }): string {
   const { map } = input;
   const {minX,minY,maxX,maxY}=mapGridLayout(map);
@@ -68,7 +73,7 @@ export function mapSvg(input: {
     <g data-map-layer="nodes">${nodes}</g>
     <g data-map-layer="stations">${stationsSvg(map,input.stations,input.teams??input.adminState?.teams)}</g>
     <g data-map-layer="baits">${baitsSvg(map,input.baits??input.adminState?.baits??[],input.teams??input.adminState?.teams)}</g>
-    <g data-map-layer="admin">${input.adminState ? adminOverlaySvg(input.adminState) : ""}</g>
+    <g data-map-layer="admin">${input.adminState ? adminOverlaySvg(input.adminState,input.ticksPerSecond) : ""}</g>
   </svg>`;
 }
 
@@ -125,7 +130,7 @@ function gridSvg(map: RoadMap, _minX: number, _minY: number, _maxX: number, _max
     const x=Math.min(maxX,minX+column*cell);
     lines.push(`<line class="map-grid" x1="${x}" y1="${minY}" x2="${x}" y2="${maxY}"/>`);
     if (column<columns) {
-      const label=String.fromCharCode(65+column);
+      const label=gridColumnName(column);
       const availableWidth=Math.min(cell,maxX-x);
       lines.push(gridLabelSvg(label,x+(availableWidth-gridLabelWidth(label,cell))/2,minY+cell*.07,cell));
     }
@@ -140,6 +145,17 @@ function gridSvg(map: RoadMap, _minX: number, _minY: number, _maxX: number, _max
     }
   }
   return lines.join("");
+}
+
+export function gridColumnName(index:number):string {
+  let value=Math.max(0,Math.floor(index))+1;
+  let result="";
+  while (value>0) {
+    value-=1;
+    result=String.fromCharCode(65+(value%26))+result;
+    value=Math.floor(value/26);
+  }
+  return result;
 }
 
 function markupAttribute(value:string):string {
@@ -170,16 +186,22 @@ function missionTarget(mission:Mission):string {
   return mission.routeNodeIds.at(-1)??"—";
 }
 
-export function missionRouteTooltipCs(mission:Mission,simMinute:number,teamName?:string):string {
+export function missionRouteTooltipCs(mission:Mission,simMinute:number,teamName?:string,ticksPerSecond?:number):string {
   const progress=Math.round(missionProgress(mission,simMinute)*100);
+  const timing=ticksPerSecond===undefined
+    ? [`Začátek: ${storyTime(mission.startsAtMinute)}`,`Konec: ${storyTime(mission.endsAtMinute)}`]
+    : [
+      `Odjezd: před ${realSecondsCs(simMinute-mission.startsAtMinute,ticksPerSecond)}`,
+      `ETA: za ${realSecondsCs(mission.endsAtMinute-simMinute,ticksPerSecond)}`,
+      `Celkem: ${realSecondsCs(mission.endsAtMinute-mission.startsAtMinute,ticksPerSecond)}`,
+    ];
   return [
     teamName?`Tým: ${teamName}`:undefined,
     `Jednotka: ${mission.unitId}`,
     `Úkol: ${missionTypeCs(mission.type)}`,
     `Výchozí stanoviště: ${mission.originStationId}`,
     `Cíl / trasa: ${missionTarget(mission)}`,
-    `Začátek: ${storyTime(mission.startsAtMinute)}`,
-    `Konec: ${storyTime(mission.endsAtMinute)}`,
+    ...timing,
     `Průběh: ${progress} %`,
     `Cena: ${mission.travelCost} travel_cost`,
   ].filter(Boolean).join("\n");
@@ -189,6 +211,7 @@ export function syncMissionRouteList(input:{
   container:HTMLElement;
   missions:Mission[];
   simMinute:number;
+  ticksPerSecond?:number;
   hiddenMissionIds:Set<string>;
   labelFor:(mission:Mission)=>string;
   colorFor:(mission:Mission)=>string;
@@ -231,9 +254,11 @@ export function syncMissionRouteList(input:{
     checkbox.checked=!input.hiddenMissionIds.has(mission.id);
     row.querySelector<HTMLElement>(".mission-route-swatch")!.style.background=input.colorFor(mission);
     row.querySelector<HTMLElement>(".mission-route-name")!.textContent=input.labelFor(mission);
-    row.querySelector<HTMLElement>(".mission-route-times")!.textContent=`${storyTime(mission.startsAtMinute)} → ${storyTime(mission.endsAtMinute)} · ${progress} %`;
+    row.querySelector<HTMLElement>(".mission-route-times")!.textContent=input.ticksPerSecond===undefined
+      ? `${storyTime(mission.startsAtMinute)} → ${storyTime(mission.endsAtMinute)} · ${progress} %`
+      : `Odjezd před ${realSecondsCs(input.simMinute-mission.startsAtMinute,input.ticksPerSecond)} · ETA ${realSecondsCs(mission.endsAtMinute-input.simMinute,input.ticksPerSecond)} · ${progress} %`;
     row.querySelector<HTMLProgressElement>(".mission-route-progress")!.value=progress;
-    const tooltip=missionRouteTooltipCs(mission,input.simMinute,input.teamNameFor?.(mission));
+    const tooltip=missionRouteTooltipCs(mission,input.simMinute,input.teamNameFor?.(mission),input.ticksPerSecond);
     row.title=tooltip; row.setAttribute("aria-label",tooltip);
   }
 }
@@ -277,7 +302,7 @@ export function detectionCurveSvg(center:Point,curve:DetectionPoint[],color:stri
   return `<defs><radialGradient id="${gradientId}" gradientUnits="userSpaceOnUse" cx="${center.x}" cy="${center.y}" r="${maximum}">${stops}</radialGradient></defs><circle class="detection-range" cx="${center.x}" cy="${center.y}" r="${maximum}" fill="url(#${gradientId})"/>${boundaries}`;
 }
 
-export function adminOverlaySvg(state: MatchState): string {
+export function adminOverlaySvg(state: MatchState,ticksPerSecond=1): string {
   const map=state.map;
   const size=mapDisplayDimension(map)/145;
   const camp = map.nodes.find((node) => node.id === state.campNodeId)!;
@@ -286,7 +311,11 @@ export function adminOverlaySvg(state: MatchState): string {
     const point=pointAlong(map,journey.segments,state.simMinute); if (!point) return "";
     const teamIndex=Math.max(0,state.teams.findIndex(team=>team.id===journey.teamId));
     const team=state.teams[teamIndex]; const radius=size*Math.max(.33,.78-teamIndex*.09);
-    return `<circle data-map-marker class="bandit" style="fill:${team?.color??"#191919"}" cx="${point.x}" cy="${point.y}" r="${radius}"><title>${team?.displayName??journey.teamId}: ${journey.banditId}${journey.baitId?" — cesta k návnadě":""}</title></circle>`;
+    const progress=Math.round(Math.max(0,Math.min(1,(state.simMinute-journey.startsAtMinute)/(journey.endsAtMinute-journey.startsAtMinute||1)))*100);
+    const timing=journey.startsAtMinute>state.simMinute
+      ? `Odjezd: za ${realSecondsCs(journey.startsAtMinute-state.simMinute,ticksPerSecond)}`
+      : `Odjezd: před ${realSecondsCs(state.simMinute-journey.startsAtMinute,ticksPerSecond)} · Návrat: za ${realSecondsCs(journey.endsAtMinute-state.simMinute,ticksPerSecond)} · Průběh: ${progress} %`;
+    return `<circle data-map-marker class="bandit" style="fill:${team?.color??"#191919"}" cx="${point.x}" cy="${point.y}" r="${radius}"><title>${team?.displayName??journey.teamId}: ${journey.banditId}${journey.baitId?" — cesta k návnadě":""} · ${timing}</title></circle>`;
   }).join("");
   const units = state.missions.filter((mission) => mission.status === "active").map((mission) => {
     const point = pointAlong(map, mission.segments, state.simMinute);
@@ -295,7 +324,9 @@ export function adminOverlaySvg(state: MatchState): string {
     const team = state.teams[teamIndex];
     if (!point || !unit || !team) return "";
     const radius=size*.9*Math.max(.45,1-teamIndex*.11);
-    return `<circle data-map-marker data-mission-unit="${mission.id}" class="unit unit-${unit.type}" cx="${point.x}" cy="${point.y}" r="${radius}" fill="${team.color}"><title>${team.displayName}: ${unitTypeCs(unit.type)} — ${missionTypeCs(mission.type)}</title></circle>`;
+    const progress=Math.round(missionProgress(mission,state.simMinute)*100);
+    const title=`${team.displayName}: ${unitTypeCs(unit.type)} — ${missionTypeCs(mission.type)} · Odjezd: před ${realSecondsCs(state.simMinute-mission.startsAtMinute,ticksPerSecond)} · ETA: za ${realSecondsCs(mission.endsAtMinute-state.simMinute,ticksPerSecond)} · Průběh: ${progress} %`;
+    return `<circle data-map-marker data-mission-unit="${mission.id}" class="unit unit-${unit.type}" cx="${point.x}" cy="${point.y}" r="${radius}" fill="${team.color}"><title>${title}</title></circle>`;
   }).join("");
   return campMark+bandits+units;
 }

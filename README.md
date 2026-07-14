@@ -62,6 +62,20 @@ The admin interface includes a runtime speed selector from 0.25 to 50 TPS. Each
 tick still represents one simulated minute; changing TPS only changes how fast
 real time drives the simulation. TPS resets to 1 after a server restart.
 
+The shared resource store tracks Wild West supplies as seven card counters:
+provisions, silver, gold, stone, cut stone, lumber, and hardwood. The admin's
+**Sklad a hospodářství** panel shows live totals and can change recruitment,
+outpost, and travel prices during a running match. Travel spends provisions;
+patrol/scout recruitment spends silver or gold; outposts spend stone and lumber.
+Configure `RESOURCE_BOX_TOKEN`, then open `http://localhost:8787/depo-mux` in a
+Web Serial capable browser on the organizer PC. DEPO boxes communicate only
+over USB; the page can connect multiple boxes, assigns every stable DEPO ID to
+one of the configured teams, and forwards their batched, idempotent requests
+through `POST /api/world/depo-mux`. The assignment is retained in browser local
+storage. Status replies include the selected team's color, which is applied to
+the physical box display. The bearer token stays on the organizer PC and is
+never stored in box firmware.
+
 During preparation, **Rychlosti pohybu** configures separate movement speeds
 for scouts, patrols, builders, and bandits in kilometres per simulated hour.
 It appears below the generated-map preview. New defaults are derived from that
@@ -77,20 +91,22 @@ the current generated map through an omniscient lower bound, random orders, a
 deterministic coverage heuristic, and a report-analysis strategy using the real
 mission engine. The latter reweights plausible camp locations from delivered
 bandit sightings using only their approximate map cell, direction, and the
-configured maximum bandit travel distance. Before sightings arrive it favors
+geographic scale of the map. Before sightings arrive it favors
 high-traffic outpost sites, recruits up to three extra builders, and leaves
 scouts on site for their tier's full observation time. A zero report count is
 kept as a legitimate result when the configured detection curves produce no
 sightings. Camps are
 sampled uniformly from eligible POIs, and every strategy receives the same
-camp sequence. The simulated team starts with zero coins, earns them
-continuously at each configured comparison rate, and pays the engine's rounded
-`travel_cost` before dispatching a mission. Every run also includes an
-unlimited-money control. It may buy one arbitrary unit every ten real minutes;
-the current coverage policy chooses another scout. Results form a grid of coin
-income versus median solve time; hovering or focusing a cell reveals solve
-rate, percentiles, range, coins, purchases, mission count, and bandit reports
-used by the strategy. The report-analysis strategy may also build bait at an
+camp sequence. The simulated team starts with an empty resource store and
+continuously earns provisions, silver, gold, stone, cut stone, lumber, and
+hardwood according to each configured comparison scenario. Missions,
+construction, and recruitment use the same atomic resource allocation as the
+real game. Every run also includes an unlimited-resource control. Every ten
+real minutes the strategy may attempt to recruit another unit; the current
+coverage policy chooses another scout. Results form a grid of resource-income
+scenarios versus median solve time; hovering or focusing a cell reveals solve
+rate, percentiles, range, per-resource spending and balances, purchases,
+mission count, and bandit reports used by the strategy. The report-analysis strategy may also build bait at an
 active outpost; simulator tooltips report how many baits were completed.
 
 ## Large test map

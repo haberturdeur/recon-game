@@ -1,7 +1,9 @@
-import { adminOverlaySvg, api, baitsSvg, detectionCurveSvg, enableMapNavigation, highlightMapRoute, mapAttributionHtml, mapSvg, missionTypeCs, phaseCs, routesSvg, stationsSvg, storyTime, syncMissionRouteList, type AdminPayload, type MapRoute } from "./shared.js";
+import { adminOverlaySvg, api, baitsSvg, detectionCurveSvg, enableMapNavigation, highlightMapRoute, mapAttributionHtml, mapSvg, missionTypeCs, phaseCs, realSecondsCs, routesSvg, stationsSvg, storyTime, syncMissionRouteList, type AdminPayload, type MapRoute } from "./shared.js";
 import { createRequestId } from "./request-id.js";
 import { baseRoundTripKm, defaultMovementSpeedsForMap, defaultRoundTripRealMinutes } from "../domain/map-config.js";
-import type { MatchState, Mission, Point, RoadMap, SourceType, Station } from "../domain/types.js";
+import type { BanditJourney, MatchState, Mission, Point, ResourceStorage, RoadMap, SourceType, Station } from "../domain/types.js";
+
+const resourceKinds:Array<keyof ResourceStorage>=["provisions","silver","gold","stone","cut_stone","lumber","hardwood"];
 
 const app = document.querySelector<HTMLDivElement>("#app")!;
 let last: AdminPayload | undefined;
@@ -12,9 +14,12 @@ let generatorInitialized=false;
 let previewMap:RoadMap|undefined;
 let detectionCursor:Point|undefined;
 let speedControlsInitialized=false;
+let economyControlsInitialized=false;
+let banditCountInitialized=false;
 const hiddenMissionRouteIds=new Set<string>();
 let adminRouteSignature="";
 let highlightedMissionRoute="";
+let banditActionPending=false;
 
 const range=(label:string,key:string,minimum:number,maximum:number,step:number,value:number,unit="",scale=1)=>`<label>${label}<span class="range-control"><input data-map-option="${key}" data-output-unit="${unit}" data-output-scale="${scale}" type="range" min="${minimum}" max="${maximum}" step="${step}" value="${value}"><output data-map-output="${key}">${value*scale}${unit}</output></span></label>`;
 
@@ -30,12 +35,36 @@ app.innerHTML = `<div class="admin-shell">
   <button data-action="resume">Pokračovat</button>
   <button class="danger" data-action="end">Ukončit</button>
   <button data-action="reveal">Odhalit výsledky</button>
+  <button class="secondary" data-action="newGame">Nová hra</button>
   <label>Rychlost simulace<select id="tps">${[0.25,0.5,1,2,5,10,20,50].map(value=>`<option value="${value}">${value} TPS</option>`).join("")}</select></label>
 </div></div></details>
+<details class="admin-panel" id="economy-controls" open><summary>Sklad a hospodářství</summary><div class="admin-panel-content">
+  <div id="resource-storage" class="metrics"></div>
+  <div class="actions"><a class="button-link" href="/depo-mux" target="_blank" rel="noopener">Otevřít USB hub skladů</a></div>
+  <h3>Ceny náboru</h3><div class="speed-control-grid">
+    <label>Průzkumník<input data-economy="scout-currency" type="number" min="0" step="1"></label>
+    <label>Patrola<input data-economy="patrol-currency" type="number" min="0" step="1"></label>
+    <label>Stavební četa<input data-economy="builder-currency" type="number" min="0" step="1"></label>
+  </div>
+  <h3>Cena hlásky</h3><div class="speed-control-grid">
+    <label>Kámen<input data-economy="tower-stone" type="number" min="0" step="1"></label>
+    <label>Řezivo<input data-economy="tower-lumber" type="number" min="0" step="1"></label>
+  </div>
+  <h3>Zásoby na kilometr</h3><div class="speed-control-grid">
+    <label>Průzkumník — základní<input data-economy="scout-basic-travel" type="number" min="0" max="1000" step="0.01"></label>
+    <label>Průzkumník — pokročilý<input data-economy="scout-advanced-travel" type="number" min="0" max="1000" step="0.01"></label>
+    <label>Patrola — základní<input data-economy="patrol-basic-travel" type="number" min="0" max="1000" step="0.01"></label>
+    <label>Patrola — pokročilá<input data-economy="patrol-advanced-travel" type="number" min="0" max="1000" step="0.01"></label>
+    <label>Stavební četa<input data-economy="builder-travel" type="number" min="0" max="1000" step="0.01"></label>
+  </div>
+  <p class="muted compact">Změny lze uložit i během rozehrané hry. Již potvrzené rozkazy si ponechají původní cenu.</p>
+  <div class="actions"><button id="save-economy">Uložit ceny</button><span id="economy-status" class="muted"></span></div>
+</div></details>
 <details class="admin-panel" id="status-panel" open><summary>Stav hry — <span id="map-name"></span></summary><div class="admin-panel-content">
   <h3>Týmy</h3><div id="teams"></div>
   <h3>Pořadí objevů</h3><div id="standings"></div>
   <h3>Trasy aktivních jednotek</h3><div id="missions" class="mission-route-list"></div>
+  <h3>Bandité v zotavení</h3><div class="actions"><button id="add-bandit" class="secondary">Přidat banditu do fronty</button></div><div id="bandit-recovery" class="bandit-recovery-list"></div>
 </div></details>
 </aside>
 <aside id="admin-setup-sidebar" class="admin-sidebar admin-setup-sidebar" aria-label="Nastavení mapy a simulace">
@@ -49,6 +78,7 @@ app.innerHTML = `<div class="admin-shell">
     ${range("Hustota u středu","centerDensityBias",0,6,.1,2.2)}
     ${range("Množství okruhů","loopRatio",0,.75,.01,.32)}
     ${range("Třetí cesta u dvoucestných míst","thirdConnectionRatio",0,1,.05,.35," %",100)}
+    <label>Počet banditů<span class="range-control"><input id="bandit-count" type="range" min="0" max="500" step="1" value="120"><output id="bandit-count-output">120</output></span></label>
   </div>
   <details><summary>Terén a podoba cest</summary><div class="map-generator-grid">
     ${range("Jemnost tras","gridSize",31,301,2,301)}
@@ -85,9 +115,15 @@ app.innerHTML = `<div class="admin-shell">
     <label>Parametry týmu<select id="simulation-team"></select></label>
     <label>Počet opakování pro každou sazbu<input id="simulation-trials" type="number" min="1" max="30" step="1" value="2"></label>
     <label>Nejdelší hra<input id="simulation-duration" type="number" min="10" max="240" step="10" value="120"> reálných minut</label>
-    <label>Příjmy mincí za reálnou minutu<input id="simulation-income" value="5, 15, 40" inputmode="numeric"></label>
+    <label>Zásoby / min<input data-simulation-resource="provisions" value="5, 15, 40" inputmode="numeric"></label>
+    <label>Stříbro / min<input data-simulation-resource="silver" value="2, 5, 15" inputmode="numeric"></label>
+    <label>Zlato / min<input data-simulation-resource="gold" value="0, 0, 1" inputmode="numeric"></label>
+    <label>Kámen / min<input data-simulation-resource="stone" value="1, 3, 8" inputmode="numeric"></label>
+    <label>Opracovaný kámen / min<input data-simulation-resource="cut_stone" value="0, 0, 1" inputmode="numeric"></label>
+    <label>Řezivo / min<input data-simulation-resource="lumber" value="1, 2, 6" inputmode="numeric"></label>
+    <label>Tvrdé dřevo / min<input data-simulation-resource="hardwood" value="0, 0, 1" inputmode="numeric"></label>
   </div>
-  <p class="muted compact">Tým začíná bez mincí, průběžně je získává zvolenou rychlostí a každou výpravu platí podle jejího skutečného <code>travel_cost</code>. Sazby oddělte čárkou; navíc se vždy spustí kontrolní varianta s neomezenými mincemi. Každých 10 reálných minut může strategie bezplatně koupit jednotku; současná pokrývací strategie volí dalšího průzkumníka.</p>
+  <p class="muted compact">Tým začíná s prázdným skladem a získává všech sedm zdrojů uvedenou rychlostí. Hodnoty v každém řádku oddělte čárkou; sloupce se spojí do scénářů a všechny řádky proto musí mít stejný počet hodnot. Výpravy, stavby i nábor platí skutečné ceny hry. Navíc se vždy spustí kontrola s neomezenými zdroji; každých 10 reálných minut se strategie může pokusit najmout další jednotku.</p>
   <div class="actions"><button id="run-simulation" disabled>Spustit simulaci</button><span id="simulation-status" class="muted"></span></div>
   <div id="simulation-results"></div>
 </div></details>
@@ -101,9 +137,10 @@ function showError(message: string) {
 
 async function action(name: string) {
   if (name==="start"&&!previewReady) return;
+  if (name==="newGame"&&!window.confirm("Připravit novou hru? Skončená hra zůstane zachována v protokolu, ale aktuální stav se nahradí novou přípravou.")) return;
   try {
     showError("");
-    const data=name==="start"?{mapPreviewId:previewMap!.id,...movementSpeeds(),action:name,requestId:createRequestId()}:{action:name,requestId:createRequestId()};
+    const data=name==="start"?{mapPreviewId:previewMap!.id,...movementSpeeds(),banditCount:Number(document.querySelector<HTMLInputElement>("#bandit-count")!.value),action:name,requestId:createRequestId()}:{action:name,requestId:createRequestId()};
     if (name==="start") {
       previewSequence++;
       document.querySelector("#generator-status")!.textContent="Uzamykám mapu a spouštím hru…";
@@ -126,10 +163,29 @@ async function setTps(value: number) {
   } catch (caught) { showError((caught as Error).message); }
 }
 
+const economyValue=(key:string)=>Number(document.querySelector<HTMLInputElement>(`[data-economy=${key}]`)!.value);
+
+async function saveEconomy() {
+  try {
+    showError("");
+    const data={
+      requestId:createRequestId(),
+      recruitmentCosts:{scout:{currency:economyValue("scout-currency")},patrol:{currency:economyValue("patrol-currency")},builder:{currency:economyValue("builder-currency")}},
+      towerCost:{stone:economyValue("tower-stone"),lumber:economyValue("tower-lumber")},
+      scoutTravelProvisionsPerKm:{basic:economyValue("scout-basic-travel"),advanced:economyValue("scout-advanced-travel")},
+      patrolTravelProvisionsPerKm:{basic:economyValue("patrol-basic-travel"),advanced:economyValue("patrol-advanced-travel")},
+      builderTravelProvisionsPerKm:economyValue("builder-travel"),
+    };
+    await api("/api/admin/config/economy",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(data)});
+    document.querySelector("#economy-status")!.textContent="Ceny uloženy.";
+    await refresh();
+  } catch (caught) { showError((caught as Error).message); }
+}
+
 type GenerationSettings={seed:string;widthKm:number;heightKm:number;gridSize:number;poiCount:number;centerDensityBias:number;thirdConnectionRatio:number;loopRatio:number;lakeCount:number;mountainCount:number;forestCount:number;roadReuse:number;forestCost:number};
 type PreviewPayload={settings?:GenerationSettings;map:RoadMap;stats:{pois:number;nodes:number;roads:number;playable:boolean}};
-type SimulationSummary={policy:"oracle"|"random"|"coverage"|"intelligence";solved:number;trials:number;solveRate:number;medianRealMinutes:number|null;p90RealMinutes:number|null;fastestRealMinutes:number|null;slowestRealMinutes:number|null;averageUnitsBought:number;averageMissions:number;coinIncomePerRealMinute:number|null;averageCoinsSpent:number;averageCoinsRemaining:number|null;averageBanditReportsUsed:number;averageBaitsBuilt:number};
-type SimulationPayload={result:{campCandidates:number;trials:number;maxRealMinutes:number;purchaseIntervalRealMinutes:number;coinIncomeRates:number[];unlimitedMoneyRun:true;summaries:SimulationSummary[]}};
+type SimulationSummary={policy:"oracle"|"random"|"coverage"|"intelligence";solved:number;trials:number;solveRate:number;medianRealMinutes:number|null;p90RealMinutes:number|null;fastestRealMinutes:number|null;slowestRealMinutes:number|null;averageUnitsBought:number;averageMissions:number;resourceIncomeScenarioIndex:number|null;resourceIncomePerRealMinute:ResourceStorage|null;averageResourcesSpent:ResourceStorage;averageResourcesRemaining:ResourceStorage|null;averageBanditReportsUsed:number;averageBaitsBuilt:number};
+type SimulationPayload={result:{campCandidates:number;trials:number;maxRealMinutes:number;purchaseIntervalRealMinutes:number;resourceIncomeScenarios:ResourceStorage[];unlimitedResourcesRun:true;summaries:SimulationSummary[]}};
 
 function generationSettings():GenerationSettings {
   const value=(key:keyof Omit<GenerationSettings,"seed">)=>Number(document.querySelector<HTMLInputElement>(`[data-map-option=${key}]`)!.value);
@@ -158,35 +214,23 @@ function movementSpeeds() {
   return {scout:value("scout"),patrol:value("patrol"),builder:value("builder"),bandit:value("bandit")};
 }
 
-function formatGameMinutes(minutes:number):string {
-  if (!Number.isFinite(minutes)) return "—";
-  if (minutes>=1440) return `${(minutes/1440).toFixed(1)} dne`;
-  if (minutes>=60) return `${(minutes/60).toFixed(1)} h`;
-  return `${Math.round(minutes)} min`;
-}
-
-function formatRealMinutes(minutes:number):string {
-  if (!Number.isFinite(minutes)) return "—";
-  return minutes<1?`${Math.round(minutes*60)} s`:`${minutes.toFixed(1)} min`;
-}
-
 function renderSpeedEstimates() {
   if (!last) return;
   const map=previewMap??last.state.map; const roundTripKm=baseRoundTripKm(map); const speeds=movementSpeeds(); const tps=last.ticksPerSecond;
   const labels={scout:"Průzkumník",patrol:"Patrola",builder:"Stavební četa",bandit:"Bandité"};
   const rows=(Object.keys(speeds) as Array<keyof typeof speeds>).map(type=>{
     const gameMinutes=roundTripKm/speeds[type]*60; const realMinutes=roundTripKm/speeds[type]/tps; const requiredTps=roundTripKm/speeds[type]/5;
-    return `<tr class="${realMinutes>5?"duration-warning":""}"><td>${labels[type]}</td><td>${speeds[type]} km/h</td><td>${formatGameMinutes(gameMinutes)}</td><td>${formatRealMinutes(realMinutes)}</td><td>${Math.max(.25,requiredTps).toFixed(1)} TPS</td></tr>`;
+    return `<tr class="${realMinutes>5?"duration-warning":""}"><td>${labels[type]}</td><td>${speeds[type]} km/h</td><td>${realSecondsCs(gameMinutes,tps)}</td><td>${Math.max(.25,requiredTps).toFixed(1)} TPS</td></tr>`;
   }).join("");
-  document.querySelector("#speed-estimates")!.innerHTML=`<p>Ze základny k nejvzdálenějšímu bodu a zpět: <strong>${roundTripKm.toFixed(0)} km</strong> · aktuálně <strong>${tps} TPS</strong></p><table><thead><tr><th>Entita</th><th>Rychlost</th><th>Herní čas</th><th>Reálný čas</th><th>TPS pro ≤ 5 min</th></tr></thead><tbody>${rows}</tbody></table>`;
+  document.querySelector("#speed-estimates")!.innerHTML=`<p>Ze základny k nejvzdálenějšímu bodu a zpět: <strong>${roundTripKm.toFixed(0)} km</strong> · aktuálně <strong>${tps} TPS</strong></p><table><thead><tr><th>Entita</th><th>Rychlost</th><th>Reálný čas</th><th>TPS pro ≤ 300 s</th></tr></thead><tbody>${rows}</tbody></table>`;
 }
 
 function applyDefaultMovementSpeeds(map=previewMap??last?.state.map) {
   if (!map) return;
   const speeds=defaultMovementSpeedsForMap(map);
   for (const [type,speed] of Object.entries(speeds)) document.querySelector<HTMLInputElement>(`[data-speed=${type}]`)!.value=String(speed);
-  const targets=Object.values(defaultRoundTripRealMinutes).map(value=>value.toLocaleString("cs-CZ")).join(" / ");
-  document.querySelector("#speed-status")!.textContent=`Výchozí časy při 1 TPS: ${targets} min.`;
+  const targets=Object.values(defaultRoundTripRealMinutes).map(value=>`${value*60} s`).join(" / ");
+  document.querySelector("#speed-status")!.textContent=`Výchozí reálné časy při 1 TPS: ${targets}.`;
   renderSpeedEstimates();
 }
 
@@ -195,8 +239,14 @@ function simulationTime(value:number|null) {
   return value<10?`${value.toFixed(1)} min`:`${Math.round(value)} min`;
 }
 
-function simulationCoinIncomeRates() {
-  return document.querySelector<HTMLInputElement>("#simulation-income")!.value.split(/[,;\s]+/).filter(Boolean).map(Number);
+function simulationResourceIncomeScenarios():ResourceStorage[] {
+  const values=Object.fromEntries(resourceKinds.map(kind=>[
+    kind,document.querySelector<HTMLInputElement>(`[data-simulation-resource=${kind}]`)!.value.split(/[,;\s]+/).filter(Boolean).map(Number),
+  ])) as Record<keyof ResourceStorage,number[]>;
+  const lengths=new Set(resourceKinds.map(kind=>values[kind].length));
+  if (lengths.size!==1) throw new Error("Všechny řádky příjmů zdrojů musí mít stejný počet hodnot.");
+  const count=values.provisions.length;
+  return Array.from({length:count},(_,index)=>Object.fromEntries(resourceKinds.map(kind=>[kind,values[kind][index]])) as ResourceStorage);
 }
 
 function attributeText(value:string) {
@@ -211,31 +261,33 @@ function renderSimulationResults(payload:SimulationPayload) {
     coverage:"Nezná tábor. Z cenově dostupných akcí volí nejlepší poměr nově garantovaně prohledaných míst k očekávané době mise.",
     intelligence:"Nezná tábor. Respektuje negativní výsledky průzkumu a z doručených hlášení o banditech odhaduje pravděpodobný směr a vzdálenost jejich ležení. Používá pouze přibližný čtverec mapy a směr uvedený v hlášení.",
   };
-  const scenarios:Array<number|null>=[...payload.result.coinIncomeRates,null];
-  const scenarioLabel=(rate:number|null)=>rate===null?"Neomezeně":String(rate);
+  const resourceLabels:Record<keyof ResourceStorage,string>={provisions:"zásoby",silver:"stříbro",gold:"zlato",stone:"kámen",cut_stone:"opr. kámen",lumber:"řezivo",hardwood:"tvrdé dřevo"};
+  const formatResources=(resources:ResourceStorage|null,suffix="")=>resources===null?"∞":resourceKinds.map(kind=>`${resourceLabels[kind]} ${resources[kind].toFixed(1)}${suffix}`).join(" · ");
+  const scenarios:Array<number|null>=[...payload.result.resourceIncomeScenarios.keys(),null];
+  const scenarioLabel=(index:number|null)=>index===null?"Neomezeně":`S${index+1}`;
   const detail=(summary:SimulationSummary)=>[
-    `Příjem: ${summary.coinIncomePerRealMinute===null?"neomezené mince":`${summary.coinIncomePerRealMinute} mincí/min`}`,
+    `Příjem: ${summary.resourceIncomePerRealMinute===null?"neomezené zdroje":formatResources(summary.resourceIncomePerRealMinute,"/min")}`,
     `Vyřešeno: ${summary.solved}/${summary.trials} (${Math.round(summary.solveRate*100)} %)`,
     `Medián: ${simulationTime(summary.medianRealMinutes)}`,
     `90. percentil: ${simulationTime(summary.p90RealMinutes)}`,
     `Rozsah: ${simulationTime(summary.fastestRealMinutes)}–${simulationTime(summary.slowestRealMinutes)}`,
-    `Průměrně utraceno: ${summary.averageCoinsSpent.toFixed(0)}`,
-    `Průměrně zůstalo: ${summary.averageCoinsRemaining===null?"∞":summary.averageCoinsRemaining.toFixed(0)}`,
+    `Průměrně utraceno: ${formatResources(summary.averageResourcesSpent)}`,
+    `Průměrně zůstalo: ${formatResources(summary.averageResourcesRemaining)}`,
     `Průměrné nákupy: ${summary.averageUnitsBought.toFixed(1)}`,
     `Průměrné výpravy: ${summary.averageMissions.toFixed(1)}`,
     `Využitá hlášení o banditech: ${summary.averageBanditReportsUsed.toFixed(1)}`,
     `Postavené návnady: ${summary.averageBaitsBuilt.toFixed(1)}`,
   ].join("\n");
   const rows=(Object.keys(labels) as Array<keyof typeof labels>).map(policy=>{
-    const cells=scenarios.map(rate=>{
-      const summary=payload.result.summaries.find(candidate=>candidate.policy===policy&&candidate.coinIncomePerRealMinute===rate)!;
+    const cells=scenarios.map(index=>{
+      const summary=payload.result.summaries.find(candidate=>candidate.policy===policy&&candidate.resourceIncomeScenarioIndex===index)!;
       const tooltip=detail(summary); const solveClass=summary.solveRate===1?"solved":summary.solveRate>0?"partial":"unsolved";
-      return `<td><span class="simulation-result ${solveClass}" tabindex="0" data-tooltip="${attributeText(tooltip)}" aria-label="${attributeText(`${labels[policy]}, ${scenarioLabel(rate)}: ${tooltip}`)}">${simulationTime(summary.medianRealMinutes)}</span></td>`;
+      return `<td><span class="simulation-result ${solveClass}" tabindex="0" data-tooltip="${attributeText(tooltip)}" aria-label="${attributeText(`${labels[policy]}, ${scenarioLabel(index)}: ${tooltip}`)}">${simulationTime(summary.medianRealMinutes)}</span></td>`;
     }).join("");
     return `<tr><th scope="row"><span class="strategy-description" title="${descriptions[policy]}" tabindex="0" aria-label="${labels[policy]}: ${descriptions[policy]}">${labels[policy]}</span></th>${cells}</tr>`;
   }).join("");
-  const headers=scenarios.map(rate=>`<th scope="col">${scenarioLabel(rate)}</th>`).join("");
-  document.querySelector("#simulation-results")!.innerHTML=`<p>Možných míst tábora: <strong>${payload.result.campCandidates}</strong> · limit jedné hry: <strong>${payload.result.maxRealMinutes} min</strong></p><p class="muted compact">Buňka ukazuje medián času úspěšného nalezení. Podrobnosti zobrazíte najetím nebo zaměřením buňky.</p><table class="simulation-matrix"><thead><tr><th scope="col">Strategie / příjem mincí za minutu</th>${headers}</tr></thead><tbody>${rows}</tbody></table>`;
+  const headers=scenarios.map(index=>`<th scope="col" title="${attributeText(index===null?"Neomezené zdroje":formatResources(payload.result.resourceIncomeScenarios[index]!,"/min"))}">${scenarioLabel(index)}</th>`).join("");
+  document.querySelector("#simulation-results")!.innerHTML=`<p>Možných míst tábora: <strong>${payload.result.campCandidates}</strong> · limit jedné hry: <strong>${payload.result.maxRealMinutes} min</strong></p><p class="muted compact">Buňka ukazuje medián času úspěšného nalezení. Podrobnosti včetně příjmů, útraty a zůstatků všech zdrojů zobrazíte najetím nebo zaměřením buňky.</p><table class="simulation-matrix"><thead><tr><th scope="col">Strategie / scénář zdrojů</th>${headers}</tr></thead><tbody>${rows}</tbody></table>`;
 }
 
 function activeMissions(state:MatchState):Mission[] {
@@ -260,12 +312,13 @@ function patchAdminRouteLayer(state:MatchState,force=false):void {
   if (highlightedMissionRoute) highlightMapRoute(container,highlightedMissionRoute,true);
 }
 
-function renderAdminMissionList(state:MatchState):void {
+function renderAdminMissionList(state:MatchState,ticksPerSecond:number):void {
   for (const id of hiddenMissionRouteIds) if (!state.missions.some(mission=>mission.id===id&&mission.status==="active")) hiddenMissionRouteIds.delete(id);
   syncMissionRouteList({
     container:document.querySelector<HTMLElement>("#missions")!,
     missions:activeMissions(state),
     simMinute:state.simMinute,
+    ticksPerSecond,
     hiddenMissionIds:hiddenMissionRouteIds,
     labelFor:mission=>{
       const team=state.teams.find(candidate=>candidate.id===mission.teamId);
@@ -275,13 +328,65 @@ function renderAdminMissionList(state:MatchState):void {
     teamNameFor:mission=>state.teams.find(team=>team.id===mission.teamId)?.displayName,
     onVisibilityChange:(missionId,visible)=>{
       if (visible) hiddenMissionRouteIds.delete(missionId); else hiddenMissionRouteIds.add(missionId);
-      if (last) { patchAdminRouteLayer(last.state,true); renderAdminMissionList(last.state); }
+      if (last) { patchAdminRouteLayer(last.state,true); renderAdminMissionList(last.state,last.ticksPerSecond); }
     },
     onHighlight:(missionId,highlighted)=>{
       highlightedMissionRoute=highlighted?missionId:"";
       highlightMapRoute(document.querySelector<HTMLElement>("#admin-map")!,missionId,highlighted);
     },
   });
+}
+
+function recoveringBandits(state:MatchState):Array<{banditId:string;index:number;departureMinute:number;copies:BanditJourney[]}> {
+  const grouped=new Map<string,BanditJourney[]>();
+  for (const journey of state.bandits) grouped.set(journey.banditId,[...(grouped.get(journey.banditId)??[]),journey]);
+  return [...grouped.entries()].flatMap(([banditId,copies])=>copies.length===state.teams.length&&copies.every(copy=>copy.startsAtMinute>state.simMinute)
+    ? [{banditId,index:copies[0]!.index,departureMinute:Math.min(...copies.map(copy=>copy.startsAtMinute)),copies}]
+    : []).sort((a,b)=>a.departureMinute-b.departureMinute||a.banditId.localeCompare(b.banditId));
+}
+
+function renderBanditRecoveryQueue(state:MatchState,ticksPerSecond:number):void {
+  const container=document.querySelector<HTMLElement>("#bandit-recovery")!;
+  const entries=recoveringBandits(state);
+  const ids=new Set(entries.map(entry=>entry.banditId));
+  container.querySelectorAll<HTMLElement>("[data-bandit-recovery]").forEach(row=>{if(!ids.has(row.dataset.banditRecovery!))row.remove();});
+  const empty=container.querySelector<HTMLElement>("[data-empty-bandits]");
+  if (entries.length===0) {
+    if (!empty) { const message=document.createElement("p"); message.className="muted compact"; message.dataset.emptyBandits=""; message.textContent="Fronta je prázdná."; container.append(message); }
+  } else empty?.remove();
+  const enabled=(state.phase==="running"||state.phase==="paused")&&!banditActionPending;
+  document.querySelector<HTMLButtonElement>("#add-bandit")!.disabled=!enabled;
+  for (const entry of entries) {
+    let row=[...container.querySelectorAll<HTMLElement>("[data-bandit-recovery]")].find(candidate=>candidate.dataset.banditRecovery===entry.banditId);
+    if (!row) {
+      row=document.createElement("div"); row.className="bandit-recovery-item"; row.dataset.banditRecovery=entry.banditId;
+      const body=document.createElement("span"); body.className="bandit-recovery-body";
+      const name=document.createElement("strong"); name.className="bandit-recovery-name";
+      const time=document.createElement("span"); time.className="bandit-recovery-time";
+      body.append(name,time);
+      const actions=document.createElement("span"); actions.className="bandit-recovery-actions";
+      const dispatch=document.createElement("button"); dispatch.className="secondary"; dispatch.dataset.banditDispatch=entry.banditId; dispatch.textContent="Vypravit nyní";
+      const remove=document.createElement("button"); remove.className="danger"; remove.dataset.banditRemove=entry.banditId; remove.textContent="Odstranit";
+      actions.append(dispatch,remove); row.append(body,actions); container.append(row);
+    }
+    row.querySelector<HTMLElement>(".bandit-recovery-name")!.textContent=`${entry.banditId} · cesta ${entry.index+1}`;
+    row.querySelector<HTMLElement>(".bandit-recovery-time")!.textContent=`Odjezd za ${realSecondsCs(entry.departureMinute-state.simMinute,ticksPerSecond)}`;
+    row.querySelectorAll<HTMLButtonElement>("button").forEach(button=>button.disabled=!enabled);
+    const destinations=[...new Set(entry.copies.map(copy=>copy.destinationNodeId))].join(", ");
+    const baitTeams=entry.copies.filter(copy=>copy.baitId).map(copy=>state.teams.find(team=>team.id===copy.teamId)?.displayName??copy.teamId);
+    row.title=[`Kopie pro týmy: ${entry.copies.length}`,`Cíl: ${destinations}`,baitTeams.length?`K návnadě míří: ${baitTeams.join(", ")}`:"Bez návnady"].join("\n");
+  }
+}
+
+async function manageBandit(action:"banditAdd"|"banditDispatch"|"banditRemove",banditId?:string):Promise<void> {
+  if (banditActionPending) return;
+  banditActionPending=true; if(last)renderBanditRecoveryQueue(last.state,last.ticksPerSecond);
+  try {
+    showError("");
+    await api("/api/admin/action",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({action,banditId,requestId:createRequestId()})});
+    await refresh();
+  } catch (caught) { showError((caught as Error).message); }
+  finally { banditActionPending=false; if(last)renderBanditRecoveryQueue(last.state,last.ticksPerSecond); }
 }
 
 async function runPlayerSimulation() {
@@ -296,9 +401,9 @@ async function runPlayerSimulation() {
       teamId:document.querySelector<HTMLSelectElement>("#simulation-team")!.value,
       trials:Number(document.querySelector<HTMLInputElement>("#simulation-trials")!.value),
       maxRealMinutes:Number(document.querySelector<HTMLInputElement>("#simulation-duration")!.value),
-      coinIncomeRates:simulationCoinIncomeRates(),
+      resourceIncomeScenarios:simulationResourceIncomeScenarios(),
     })});
-    renderSimulationResults(payload); status.textContent=`Hotovo: ${payload.result.trials} stejné tábory × ${payload.result.coinIncomeRates.length+1} varianty financování pro každou strategii.`;
+    renderSimulationResults(payload); status.textContent=`Hotovo: ${payload.result.trials} stejné tábory × ${payload.result.resourceIncomeScenarios.length+1} varianty zdrojů pro každou strategii.`;
   } catch (caught) { showError((caught as Error).message); status.textContent="Simulace se nezdařila."; }
   finally { button.disabled=!previewReady; }
 }
@@ -416,15 +521,51 @@ async function generatePreview() {
 }
 
 function patch(payload: AdminPayload) {
+  const previousPhase=last?.state.phase;
   last = payload;
   const state = payload.state;
+  const enteredFreshDraft=state.phase==="draft"&&previousPhase!==undefined&&previousPhase!=="draft";
+  if (enteredFreshDraft) {
+    previewSequence++;
+    previewReady=false; previewMap=undefined; renderedMapId="";
+    generatorInitialized=false; speedControlsInitialized=false; banditCountInitialized=false;
+    hiddenMissionRouteIds.clear(); adminRouteSignature=""; highlightedMissionRoute="";
+    const setup=document.querySelector<HTMLElement>("#admin-setup-sidebar")!;
+    const openSetup=!matchMedia("(max-width: 600px)").matches;
+    setup.hidden=!openSetup;
+    document.querySelector<HTMLButtonElement>("#toggle-setup-panels")!.setAttribute("aria-expanded",String(openSetup));
+  }
   document.querySelector("#phase")!.textContent = phaseCs(state.phase);
   document.querySelector("#story-time")!.textContent = storyTime(state.simMinute);
   document.querySelector("#map-name")!.textContent = state.map.name;
+  if (!banditCountInitialized) {
+    const input=document.querySelector<HTMLInputElement>("#bandit-count")!;
+    input.value=String(state.config.banditCount);
+    document.querySelector<HTMLOutputElement>("#bandit-count-output")!.value=String(state.config.banditCount);
+    banditCountInitialized=true;
+  }
   if (!speedControlsInitialized) {
     for (const [type,speed] of Object.entries(state.config.speedKmPerHour)) { const input=document.querySelector<HTMLInputElement>(`[data-speed=${type}]`); if (input) input.value=String(speed); }
     speedControlsInitialized=true;
   }
+  if (!economyControlsInitialized) {
+    const values:Record<string,number>={
+      "scout-currency":state.config.economy.recruitmentCosts.scout.currency??0,
+      "patrol-currency":state.config.economy.recruitmentCosts.patrol.currency??0,
+      "builder-currency":state.config.economy.recruitmentCosts.builder.currency??0,
+      "tower-stone":state.config.economy.towerCost.stone??0,
+      "tower-lumber":state.config.economy.towerCost.lumber??0,
+      "scout-basic-travel":state.config.scoutTiers.basic?.travelCostPerKm??0,
+      "scout-advanced-travel":state.config.scoutTiers.advanced?.travelCostPerKm??0,
+      "patrol-basic-travel":state.config.patrolTiers.basic?.travelCostPerKm??0,
+      "patrol-advanced-travel":state.config.patrolTiers.advanced?.travelCostPerKm??0,
+      "builder-travel":state.config.builderTravelCostPerKm,
+    };
+    for (const [key,value] of Object.entries(values)) document.querySelector<HTMLInputElement>(`[data-economy=${key}]`)!.value=String(value);
+    economyControlsInitialized=true;
+  }
+  const resourceLabels={provisions:"Zásoby",silver:"Stříbro",gold:"Zlato",stone:"Kámen",cut_stone:"Opracovaný kámen",lumber:"Řezivo",hardwood:"Tvrdé dřevo"};
+  document.querySelector("#resource-storage")!.innerHTML=Object.entries(state.resourceStorage).map(([resource,quantity])=>`<div><small>${resourceLabels[resource as keyof typeof resourceLabels]}</small><strong>${quantity}</strong></div>`).join("");
   renderSpeedEstimates();
   populateDetectionTeams(payload);
   renderDetectionPreview();
@@ -441,6 +582,7 @@ function patch(payload: AdminPayload) {
     resume: state.phase === "paused",
     end: ["running","paused"].includes(state.phase),
     reveal: state.phase === "ended",
+    newGame: state.phase === "ended" || state.phase === "revealed",
   };
   document.querySelectorAll<HTMLButtonElement>("[data-action]").forEach(button => { button.disabled = !enabled[button.dataset.action!]; });
   const tps = document.querySelector<HTMLSelectElement>("#tps")!;
@@ -450,7 +592,7 @@ function patch(payload: AdminPayload) {
     const mapContainer=document.querySelector<HTMLDivElement>("#admin-map")!;
     const activeRoutes=adminMissionRoutes(state);
     if (renderedMapId!==state.map.id || !mapContainer.querySelector("svg.map")) {
-      mapContainer.innerHTML=mapSvg({map:state.map,stations:state.stations,routes:activeRoutes,adminState:state});
+      mapContainer.innerHTML=mapSvg({map:state.map,stations:state.stations,routes:activeRoutes,adminState:state,ticksPerSecond:payload.ticksPerSecond});
       renderedMapId=state.map.id;
       adminRouteSignature=JSON.stringify(activeRoutes.map(route=>[route.id,route.color,route.nodeIds]));
       enableMapNavigation(mapContainer);
@@ -458,20 +600,23 @@ function patch(payload: AdminPayload) {
       patchAdminRouteLayer(state);
       mapContainer.querySelector<SVGGElement>("[data-map-layer=stations]")!.innerHTML=stationsSvg(state.map,state.stations,state.teams);
       mapContainer.querySelector<SVGGElement>("[data-map-layer=baits]")!.innerHTML=baitsSvg(state.map,state.baits,state.teams);
-      mapContainer.querySelector<SVGGElement>("[data-map-layer=admin]")!.innerHTML=adminOverlaySvg(state);
+      mapContainer.querySelector<SVGGElement>("[data-map-layer=admin]")!.innerHTML=adminOverlaySvg(state,payload.ticksPerSecond);
     }
     document.querySelector<HTMLElement>("#map-attribution")!.innerHTML=mapAttributionHtml(state.map);
   }
   document.querySelector<HTMLDivElement>("#teams")!.innerHTML = state.teams.map(team=>`<p><span style="color:${team.color}">●</span> <a href="/game/${team.id}">${team.displayName}</a> — ${state.units.filter(unit=>unit.teamId===team.id&&unit.status==="available").length} volných jednotek</p>`).join("");
   document.querySelector<HTMLDivElement>("#standings")!.innerHTML = payload.standings.length
-    ? `<ol>${payload.standings.map(item=>`<li>${item.rank}. ${item.teamId} — ${storyTime(item.encounteredAtMinute)}</li>`).join("")}</ol>`
+    ? `<ol>${payload.standings.map(item=>`<li>${item.rank}. ${item.teamId} — nalezeno po ${realSecondsCs(item.encounteredAtMinute-state.config.initialStoryMinute,payload.ticksPerSecond)}</li>`).join("")}</ol>`
     : `<p class="muted">Tábor zatím nikdo nenalezl.</p>`;
-  renderAdminMissionList(state);
+  renderAdminMissionList(state,payload.ticksPerSecond);
+  renderBanditRecoveryQueue(state,payload.ticksPerSecond);
 }
 
 document.querySelectorAll<HTMLButtonElement>("[data-action]").forEach(button => button.addEventListener("click", () => void action(button.dataset.action!)));
 document.querySelector<HTMLSelectElement>("#tps")!.addEventListener("change", event => void setTps(Number((event.currentTarget as HTMLSelectElement).value)));
+document.querySelector<HTMLButtonElement>("#save-economy")!.addEventListener("click",()=>void saveEconomy());
 document.querySelectorAll<HTMLInputElement>("[data-map-option]").forEach(input=>input.addEventListener("input",()=>{updateRangeLabels();markGenerationSettingsChanged();}));
+document.querySelector<HTMLInputElement>("#bandit-count")!.addEventListener("input",event=>{document.querySelector<HTMLOutputElement>("#bandit-count-output")!.value=(event.currentTarget as HTMLInputElement).value;});
 document.querySelector<HTMLInputElement>("#generator-seed")!.addEventListener("input",markGenerationSettingsChanged);
 document.querySelector<HTMLButtonElement>("#new-seed")!.addEventListener("click",()=>{document.querySelector<HTMLInputElement>("#generator-seed")!.value=`mapa-${Date.now().toString(36)}`;markGenerationSettingsChanged();});
 document.querySelector<HTMLButtonElement>("#generate-map")!.addEventListener("click",()=>void generatePreview());
@@ -480,6 +625,12 @@ document.querySelector<HTMLSelectElement>("#detection-source")!.addEventListener
 document.querySelectorAll<HTMLInputElement>("[data-speed]").forEach(input=>input.addEventListener("input",renderSpeedEstimates));
 document.querySelector<HTMLButtonElement>("#default-speeds")!.addEventListener("click",()=>applyDefaultMovementSpeeds());
 document.querySelector<HTMLButtonElement>("#run-simulation")!.addEventListener("click",()=>void runPlayerSimulation());
+document.querySelector<HTMLButtonElement>("#add-bandit")!.addEventListener("click",()=>void manageBandit("banditAdd"));
+document.querySelector<HTMLElement>("#bandit-recovery")!.addEventListener("click",event=>{
+  const button=(event.target as Element).closest<HTMLButtonElement>("button");
+  if (button?.dataset.banditDispatch) void manageBandit("banditDispatch",button.dataset.banditDispatch);
+  if (button?.dataset.banditRemove) void manageBandit("banditRemove",button.dataset.banditRemove);
+});
 function toggleSidebar(button:HTMLButtonElement,sidebar:HTMLElement,otherButton:HTMLButtonElement,otherSidebar:HTMLElement) {
   sidebar.hidden=!sidebar.hidden; button.setAttribute("aria-expanded",String(!sidebar.hidden));
   if (!sidebar.hidden&&matchMedia("(max-width: 600px)").matches) {

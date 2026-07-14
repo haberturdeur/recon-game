@@ -10,8 +10,6 @@ interface Neighbor {
   distanceKm: number;
 }
 
-export const maximumMapGridCells = 26;
-
 export function mapGridLayout(map:RoadMap):{
   minX:number;minY:number;maxX:number;maxY:number;cellSize:number;columns:number;rows:number;
 } {
@@ -30,11 +28,11 @@ export function mapGridLayout(map:RoadMap):{
   const maxY=rawMaxY+margin;
   const width=maxX-minX;
   const height=maxY-minY;
-  const cellSize=Math.max(map.gridCellKm,width/maximumMapGridCells,height/maximumMapGridCells);
+  const cellSize=map.gridCellKm;
   return {
     minX,minY,maxX,maxY,cellSize,
-    columns:Math.min(maximumMapGridCells,Math.max(1,Math.ceil(width/cellSize-1e-9))),
-    rows:Math.min(maximumMapGridCells,Math.max(1,Math.ceil(height/cellSize-1e-9))),
+    columns:Math.max(1,Math.ceil(width/cellSize-1e-9)),
+    rows:Math.max(1,Math.ceil(height/cellSize-1e-9)),
   };
 }
 

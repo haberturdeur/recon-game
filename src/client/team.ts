@@ -1,6 +1,6 @@
 import { api, enableMapNavigation, highlightMapRoute, mapAttributionHtml, mapSvg, missionTypeCs, phaseCs, routesSvg, storyTime, syncMissionRouteList, unitStatusCs, unitTypeCs, type MapRoute, type OrganizerContext, type TeamPayload } from "./shared.js";
 import { createRequestId } from "./request-id.js";
-import type { Mission, TeamView } from "../domain/types.js";
+import type { Mission, ResourceCost, TeamView } from "../domain/types.js";
 
 declare global { var RECON_CONTEXT: OrganizerContext; }
 const teamId = globalThis.RECON_CONTEXT.teamId;
@@ -81,6 +81,7 @@ app.innerHTML = `<div class="team-shell">
 <details class="admin-panel"><summary>Nábor</summary><div class="admin-panel-content team-order-card"><label>Typ<select id="recruit-type"><option value="scout">Průzkumník</option><option value="patrol">Patrola</option><option value="builder">Stavební četa</option></select></label><label>Úroveň<select id="recruit-tier"><option value="basic">Základní</option><option value="advanced">Pokročilá</option></select></label><button id="recruit">Zahájit nábor</button></div></details>
 </aside>
 <aside id="team-status-sidebar" class="admin-sidebar admin-setup-sidebar team-sidebar" aria-label="Stav týmu a hlášení">
+<details class="admin-panel" open><summary>Společný sklad</summary><div class="admin-panel-content"><div id="resource-storage" class="metrics"></div></div></details>
 <details class="admin-panel" open><summary>Trasy aktivních jednotek</summary><div class="admin-panel-content"><div id="missions" class="mission-route-list"></div></div></details>
 <details class="admin-panel" open><summary>Jednotky</summary><div class="admin-panel-content"><div class="team-table-wrap"><table><thead><tr><th>Jednotka</th><th>Typ</th><th>Stav</th><th>Stanoviště</th></tr></thead><tbody id="units"></tbody></table></div></div></details>
 <details class="admin-panel"><summary>Návnady</summary><div class="admin-panel-content"><div id="baits" class="team-baits"></div></div></details>
@@ -166,15 +167,20 @@ async function order(payload: Record<string, unknown>) {
   } catch (caught) { showError((caught as Error).message); }
 }
 
+function formatCost(cost:ResourceCost):string {
+  const labels={provisions:"zásob",currency:"mincí",stone:"kamene",lumber:"řeziva"};
+  return Object.entries(cost).filter(([,quantity])=>quantity).map(([material,quantity])=>`${quantity} ${labels[material as keyof typeof labels]}`).join(", ")||"bez nákladů";
+}
+
 async function quoteAndOrder(payload: Record<string, unknown>) {
   if (submittingOrder) return;
   submittingOrder = true;
   if (last) patch(last);
   try {
     showError("");
-    const result = await api<{quote:{routeNodeIds:string[];totalDistanceKm:number;travelCost:number;endsAtMinute:number}}>(`/api/team/${teamId}/quote`, {method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(payload)});
+    const result = await api<{quote:{routeNodeIds:string[];totalDistanceKm:number;travelCost:number;resourceCost:ResourceCost;endsAtMinute:number}}>(`/api/team/${teamId}/quote`, {method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(payload)});
     const quote = result.quote;
-    if (window.confirm(`Potvrdit rozkaz?\nPo potvrzení ho nebude možné změnit.\n\nTrasa: ${quote.routeNodeIds.join(" → ")}\nVzdálenost: ${quote.totalDistanceKm.toFixed(1)} km\nCena: ${quote.travelCost} travel_cost\nDokončení / návrat: ${storyTime(quote.endsAtMinute)}`)) await order(payload);
+    if (window.confirm(`Potvrdit rozkaz?\nPo potvrzení ho nebude možné změnit.\n\nTrasa: ${quote.routeNodeIds.join(" → ")}\nVzdálenost: ${quote.totalDistanceKm.toFixed(1)} km\nCena: ${formatCost(quote.resourceCost)}\nDokončení / návrat: ${storyTime(quote.endsAtMinute)}`)) await order(payload);
   } catch (caught) { showError((caught as Error).message); }
   finally {
     submittingOrder = false;
@@ -190,6 +196,8 @@ function patch(payload: TeamPayload) {
   document.querySelector("#story-time")!.textContent = storyTime(state.simMinute);
   document.querySelector("#selected-node")!.textContent = selectedNode || "nic";
   document.querySelector("#patrol-waypoints")!.textContent = patrolWaypoints.join(" → ") || "žádné";
+  const resourceLabels={provisions:"Zásoby",silver:"Stříbro",gold:"Zlato",stone:"Kámen",cut_stone:"Opracovaný kámen",lumber:"Řezivo",hardwood:"Tvrdé dřevo"};
+  document.querySelector("#resource-storage")!.innerHTML=Object.entries(state.resourceStorage).map(([resource,quantity])=>`<div><small>${resourceLabels[resource as keyof typeof resourceLabels]}</small><strong>${quantity}</strong></div>`).join("");
 
   const activeRoutes = teamMissionRoutes(state);
   const mapSignature = JSON.stringify({map:state.map.id,stations:state.stations.map(station=>[station.id,station.nodeId]),baits:state.baits.map(bait=>[bait.id,bait.nodeId,bait.status])});

@@ -3,6 +3,11 @@ node_modules/
 dist/
 *.tsbuildinfo
 
+# ESP-IDF generated output and downloaded managed components
+firmware/*/build/
+firmware/*/managed_components/
+firmware/*/sdkconfig
+
 # Generated maps, match state, and runtime artifacts
 data/
 tmp/

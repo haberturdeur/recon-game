@@ -1,4 +1,5 @@
 import { defaultMovementSpeedsForMap } from "./map-config.js";
+import { defaultEconomyConfig } from "./resources.js";
 import type { GameConfig, RoadMap, TeamConfig } from "./types.js";
 
 export const syntheticMap: RoadMap = {
@@ -83,12 +84,11 @@ export const defaultConfig: GameConfig = {
   scoutSiteCampSearchKm: 8,
   constructionMinutes: 180,
   recruitmentMinutes: { scout: 180, patrol: 240, builder: 300 },
-  banditCount: 12,
-  banditInitialActiveFraction: 0.5,
+  economy: defaultEconomyConfig(),
+  banditCount: 120,
+  banditInitialActiveFraction: 1,
   banditRestMinutes: [120, 360],
   banditPauseMinutes: 60,
-  banditDestinationMinKm: 30,
-  banditDestinationMaxKm: 100,
   defaultDetectionCurves: detectionCurves,
 };
 

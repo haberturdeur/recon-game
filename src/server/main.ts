@@ -39,10 +39,11 @@ try {
   });
 }
 runtime.startClock();
-const server = createReconServer(runtime);
+const server = createReconServer(runtime, { resourceBoxToken:process.env.RESOURCE_BOX_TOKEN });
 server.listen(port, "0.0.0.0", () => {
   const addresses = Object.values(os.networkInterfaces()).flat().filter((item) => item?.family === "IPv4" && !item.internal).map((item) => `http://${item!.address}:${port}/admin`);
   console.log(`Recon Game běží na http://localhost:${port}/admin`);
+  console.log(`USB DEPO hub: http://localhost:${port}/depo-mux`);
   for (const address of addresses) console.log(`LAN: ${address}`);
 });
 

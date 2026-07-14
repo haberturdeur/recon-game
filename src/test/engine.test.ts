@@ -5,16 +5,23 @@ import { defaultMovementSpeedsForMap } from "../domain/map-config.js";
 import { defaultConfig, exampleTeams, syntheticMap } from "../domain/synthetic-map.js";
 import type { DomainEvent, GameConfig } from "../domain/types.js";
 
+async function fund(engine:MatchEngine) {
+  await engine.depositResources("test_depo","04A1B2C3",1,{provisions:255,silver:255,gold:255,stone:255,cut_stone:255,lumber:255,hardwood:255});
+}
+
 async function createEngine(configChanges: Partial<GameConfig> = {}, campNodeId = "E2") {
   const events: DomainEvent[] = [];
   const config: GameConfig = { ...structuredClone(defaultConfig), ...configChanges };
   const engine = await MatchEngine.create({
     id: "test-match", seed: "fixed-seed", map: syntheticMap, config, teams: exampleTeams(), campNodeId,
   }, async (event) => { events.push(structuredClone(event)); });
+  await fund(engine);
   return { engine, events };
 }
 
 test("default teams use the six configured Czech colors",()=>{
+  assert.equal(defaultConfig.banditCount,120);
+  assert.equal(defaultConfig.banditInitialActiveFraction,1);
   assert.deepEqual(exampleTeams().map(team=>[team.id,team.color,team.displayName]),[
     ["cervena","#dc2626","Červený tým"],
     ["zluta","#eab308","Žlutý tým"],
@@ -23,6 +30,28 @@ test("default teams use the six configured Czech colors",()=>{
     ["oranzova","#ea580c","Oranžový tým"],
     ["fialova","#9333ea","Fialový tým"],
   ]);
+});
+
+test("runtime economy charges storage atomically and premium payment creates premium units",async()=>{
+  const {engine}=await createEngine({banditCount:0});
+  await engine.start();
+  await engine.configureEconomy({
+    economy:{recruitmentCosts:{scout:{currency:12},patrol:{currency:18},builder:{}},towerCost:{stone:20,lumber:10}},
+    scoutTravelProvisionsPerKm:{basic:.08,advanced:.12},patrolTravelProvisionsPerKm:{basic:.1,advanced:.14},builderTravelProvisionsPerKm:.12,
+  });
+  const advanced=await engine.recruit("modra","scout","advanced");
+  assert.equal(advanced.tierId,"advanced");
+  assert.equal(engine.state.resourceStorage.gold,243);
+  const standard=await engine.recruit("modra","scout","basic");
+  assert.equal(standard.tierId,"basic");
+  assert.equal(engine.state.resourceStorage.silver,243);
+  const beforeProvisions=engine.state.resourceStorage.provisions;
+  const mission=await engine.dispatchPatrol("modra","patrol-modra-1",["E1"]);
+  assert.equal(engine.state.resourceStorage.provisions,beforeProvisions-mission.travelCost);
+  const beforeStone=engine.state.resourceStorage.stone; const beforeLumber=engine.state.resourceStorage.lumber;
+  await engine.dispatchConstruction("modra","builder-modra-1","E1");
+  assert.equal(engine.state.resourceStorage.stone,beforeStone-20);
+  assert.equal(engine.state.resourceStorage.lumber,beforeLumber-10);
 });
 
 test("patrol is locked, priced for its closed route, discovers camp, and reports on return", async () => {
@@ -60,6 +89,7 @@ test("scout observes nothing while travelling and starts observing on site",asyn
   blue.detectionCurves.scoutTravel=[{distanceKm:0,probabilityPerHour:1},{distanceKm:100,probabilityPerHour:1}];
   blue.detectionCurves.scout=[{distanceKm:0,probabilityPerHour:1},{distanceKm:100,probabilityPerHour:1}];
   const engine=await MatchEngine.create({id:"scout-detection-mode",seed:"seed",map:syntheticMap,config,teams,campNodeId:"W2"},async()=>undefined);
+  await fund(engine);
   await engine.start();
   const mission=await engine.dispatchScout("modra","scout-modra-1","N1",60);
   engine.state.bandits.push({teamId:"modra",banditId:"test-bandit",index:0,destinationNodeId:"C",routeNodeIds:["C"],segments:[{fromNodeId:"C",toNodeId:"C",startMinute:engine.state.simMinute,endMinute:mission.endsAtMinute+100,mode:"pause"}],startsAtMinute:engine.state.simMinute,endsAtMinute:mission.endsAtMinute+100});
@@ -113,6 +143,7 @@ test("team reports strip structured coordinates", async () => {
   teams.forEach((team) => { team.detectionCurves.base = structuredClone(config.defaultDetectionCurves.base); });
   const events: DomainEvent[] = [];
   const engine = await MatchEngine.create({id:"privacy",seed:"seed",map:syntheticMap,config,teams,campNodeId:"E2"},async event=>{events.push(event);});
+  await fund(engine);
   await engine.start();
   await engine.tick(1);
   const report = engine.teamView("modra").reports[0];
@@ -134,6 +165,18 @@ test("a configured share of bandits starts partway through its first journey",as
   assert.equal(awaitingDeparture.length,3);
   assert.ok(alreadyTravelling.every(journey=>journey.endsAtMinute>now&&journey.segments.some(segment=>segment.startMinute<=now&&segment.endMinute>=now)));
   assert.deepEqual(awaitingDeparture.map(journey=>journey.startsAtMinute-now),[20,40,60]);
+});
+
+test("default initial bandits begin at geographically distributed route waypoints",async()=>{
+  const {engine}=await createEngine({banditCount:20,banditInitialActiveFraction:1});
+  await engine.start();
+  const now=engine.state.simMinute;
+  const journeys=engine.state.bandits.filter(journey=>journey.teamId==="modra");
+  assert.equal(journeys.length,20);
+  assert.ok(journeys.every(journey=>journey.startsAtMinute<now&&journey.endsAtMinute>now));
+  assert.ok(journeys.every(journey=>journey.segments.find(segment=>segment.startMinute<=now&&segment.endMinute>=now)?.mode==="travel"));
+  assert.ok(new Set(journeys.map(journey=>journey.segments.find(segment=>segment.startMinute<=now&&segment.endMinute>=now)?.toNodeId)).size>1,"initial positions should cover multiple road waypoints");
+  assert.ok(new Set(journeys.map(journey=>journey.destinationNodeId)).size>1,"initial bandits should cover multiple routes");
 });
 
 test("an active bait redirects the next scheduled bandit once and is replayable",async()=>{
@@ -178,6 +221,30 @@ test("a logical bandit waits for every team copy before starting its next journe
   assert.equal(nextRed.startsAtMinute,nextBlue.startsAtMinute);
   assert.equal(nextBlue.destinationNodeId,nextRed.destinationNodeId);
   assert.deepEqual(nextBlue.routeNodeIds,nextRed.routeNodeIds);
+});
+
+test("admin can manage logical bandits while they are in recovery and replay the changes",async()=>{
+  const {engine,events}=await createEngine({banditCount:1,banditInitialActiveFraction:0,banditRestMinutes:[30,30]});
+  await engine.start();
+  const now=engine.state.simMinute;
+  const scheduled=engine.state.bandits.filter(journey=>journey.banditId==="bandit-1");
+  assert.equal(scheduled.length,engine.state.teams.length);
+  assert.ok(scheduled.every(journey=>journey.startsAtMinute>now));
+
+  await engine.dispatchRecoveringBanditNow("bandit-1");
+  const dispatched=engine.state.bandits.filter(journey=>journey.banditId==="bandit-1");
+  assert.ok(dispatched.every(journey=>journey.startsAtMinute===now));
+  assert.deepEqual(dispatched.map(journey=>journey.destinationNodeId),scheduled.map(journey=>journey.destinationNodeId));
+  await assert.rejects(()=>engine.removeRecoveringBandit("bandit-1"),/not in recovery/);
+
+  const addedId=await engine.addBanditToRecovery();
+  const added=engine.state.bandits.filter(journey=>journey.banditId===addedId);
+  assert.equal(added.length,engine.state.teams.length);
+  assert.ok(added.every(journey=>journey.startsAtMinute===now+30));
+  assert.equal(new Set(added.map(journey=>journey.destinationNodeId)).size,1);
+  await engine.removeRecoveringBandit(addedId);
+  assert.equal(engine.state.bandits.some(journey=>journey.banditId===addedId),false);
+  assert.deepEqual(replayEvents(events),engine.state);
 });
 
 test("domain events replay into the same durable state", async () => {

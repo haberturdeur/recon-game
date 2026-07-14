@@ -28,7 +28,7 @@ test("admin start locks the previewed map and speeds, then replay restores them"
     assert.match(adminAsset,/teoretická dolní mez/);
     assert.match(adminAsset,/nejlepší poměr nově garantovaně prohledaných míst/);
     assert.match(adminAsset,/Analýza hlášení/);
-    assert.match(adminAsset,/neomezenými mincemi/);
+    assert.match(adminAsset,/neomezenými zdroji/);
     assert.match(adminAsset,/simulation-matrix/);
     assert.match(adminAsset,/admin-shell/);
     assert.match(adminAsset,/Vygenerovat mapu/);
@@ -55,13 +55,17 @@ test("admin start locks the previewed map and speeds, then replay restores them"
     assert.deepEqual(Object.fromEntries(Object.keys(settings).map(key=>[key,storedPreview.preview.settings[key as keyof typeof settings]])),settings);
 
     const speeds={scout:24,patrol:18,builder:12,bandit:20};
-    const simulationResponse=await fetch(`${base}/api/admin/simulation/run`,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({mapPreviewId:selectedMapId,...defaultMovementSpeedsForMap(preview.map),teamId:"modra",ticksPerSecond:1,trials:1,maxRealMinutes:10,coinIncomeRates:[5,20]})});
+    const resourceIncomeScenarios=[
+      {provisions:5,silver:2,gold:0,stone:1,cut_stone:0,lumber:1,hardwood:0},
+      {provisions:20,silver:10,gold:2,stone:10,cut_stone:2,lumber:10,hardwood:2},
+    ];
+    const simulationResponse=await fetch(`${base}/api/admin/simulation/run`,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({mapPreviewId:selectedMapId,...defaultMovementSpeedsForMap(preview.map),teamId:"modra",ticksPerSecond:1,trials:1,maxRealMinutes:10,resourceIncomeScenarios})});
     assert.equal(simulationResponse.status,200);
-    const simulation=await simulationResponse.json() as {result:{campCandidates:number;unlimitedMoneyRun:boolean;summaries:Array<{policy:string;trials:number;coinIncomePerRealMinute:number|null}>}};
+    const simulation=await simulationResponse.json() as {result:{campCandidates:number;unlimitedResourcesRun:boolean;summaries:Array<{policy:string;trials:number;resourceIncomeScenarioIndex:number|null}>}};
     assert.ok(simulation.result.campCandidates>0);
-    assert.equal(simulation.result.unlimitedMoneyRun,true);
+    assert.equal(simulation.result.unlimitedResourcesRun,true);
     assert.deepEqual(simulation.result.summaries.map(summary=>summary.policy),["oracle","random","coverage","intelligence","oracle","random","coverage","intelligence","oracle","random","coverage","intelligence"]);
-    assert.equal(simulation.result.summaries.filter(summary=>summary.coinIncomePerRealMinute===null).length,4);
+    assert.equal(simulation.result.summaries.filter(summary=>summary.resourceIncomeScenarioIndex===null).length,4);
     assert.ok(simulation.result.summaries.every(summary=>summary.trials===1));
 
     const startResponse=await fetch(`${base}/api/admin/action`,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({mapPreviewId:selectedMapId,...speeds,action:"start",requestId:"start-generated"})});
@@ -77,7 +81,7 @@ test("admin start locks the previewed map and speeds, then replay restores them"
     assert.equal(lateApply.status,400);
     const lateSpeeds=await fetch(`${base}/api/admin/config/speeds`,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({...speeds,requestId:"late-speeds"})});
     assert.equal(lateSpeeds.status,400);
-    const lateSimulation=await fetch(`${base}/api/admin/simulation/run`,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({mapPreviewId:selectedMapId,...speeds,teamId:"modra",ticksPerSecond:1,trials:1,maxRealMinutes:10,coinIncomeRates:[5,20]})});
+    const lateSimulation=await fetch(`${base}/api/admin/simulation/run`,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({mapPreviewId:selectedMapId,...speeds,teamId:"modra",ticksPerSecond:1,trials:1,maxRealMinutes:10,resourceIncomeScenarios})});
     assert.equal(lateSimulation.status,400);
   } finally {
     await new Promise<void>((resolve,reject)=>server.close(error=>error?reject(error):resolve()));

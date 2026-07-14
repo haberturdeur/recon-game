@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, timingSafeEqual } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import path from "node:path";
@@ -6,7 +6,8 @@ import { fileURLToPath } from "node:url";
 import { configForMap } from "../domain/map-config.js";
 import { generateOrganicMap, type OrganicMapOptions } from "../domain/organic-map.js";
 import { simulatePlayers } from "../domain/player-simulator.js";
-import type { UnitType } from "../domain/types.js";
+import { resourceKinds } from "../domain/resources.js";
+import type { EconomyConfig, ResourceDeposit, ResourceCost, ResourceStorage, UnitType } from "../domain/types.js";
 import { page } from "./page.js";
 import type { MatchRuntime } from "./runtime.js";
 
@@ -41,6 +42,31 @@ function requiredNumber(data:Record<string,unknown>,key:string,minimum:number,ma
   const value=data[key];
   if (typeof value!=="number"||!Number.isFinite(value)||value<minimum||value>maximum||(integer&&!Number.isInteger(value))) throw new Error(`Neplatná hodnota: ${key}`);
   return value;
+}
+
+function numberRecord(value: unknown, label: string): Record<string, number> {
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error(`Invalid ${label}`);
+  const result: Record<string, number> = {};
+  for (const [key, amount] of Object.entries(value)) {
+    if (typeof amount !== "number" || !Number.isFinite(amount)) throw new Error(`Invalid ${label}`);
+    result[key] = amount;
+  }
+  return result;
+}
+
+function resourceCost(value: unknown, label: string): ResourceCost {
+  return numberRecord(value, label) as ResourceCost;
+}
+
+async function depositResources(runtime:MatchRuntime,data:Record<string,unknown>):Promise<void> {
+  const requestId=requiredString(data,"requestId");
+  const rawResources=data.resources;
+  if (!rawResources||typeof rawResources!=="object"||Array.isArray(rawResources)) throw new Error("Invalid resource deposit");
+  const resources=rawResources as ResourceDeposit;
+  const depoId=requiredString(data,"depoId");
+  await runtime.execute(async engine=>{await engine.idempotent(`depo:${depoId}:${requestId}`,async()=>engine.depositResources(
+    depoId,requiredString(data,"cardUid").replace(/[:-]/g,"").toUpperCase(),requiredNumber(data,"playerNumericId",1,255,true),resources,
+  ));});
 }
 
 function organicOptions(data:Record<string,unknown>):OrganicMapOptions {
@@ -82,29 +108,34 @@ function czechError(error: unknown): string {
     "Simulation trials must be between 1 and 30":"Počet opakování simulace musí být mezi 1 a 30.",
     "Simulation duration must be between 10 and 240 minutes":"Délka simulace musí být mezi 10 a 240 minutami.",
     "Simulation needs at least one camp candidate":"Mapa nemá žádné vhodné místo pro simulovaný tábor.",
-    "Coin income rates are invalid":"Sazby příjmu mincí musí obsahovat jednu až šest hodnot od 0 do 10000.",
+    "Resource income scenarios are invalid":"Scénáře příjmu musí obsahovat jednu až šest úplných sad zdrojů s hodnotami od 0 do 10000.",
     "Stored map preview not found":"Uložený náhled mapy nebyl nalezen. Vygenerujte mapu znovu.",
     "Unknown team":"Neznámý tým.",
     "Report not found":"Hlášení nebylo nalezeno.",
     "Unknown station":"Stanoviště nebylo nalezeno.",
     "TPS must be between 0.25 and 50":"TPS musí být mezi 0,25 a 50.",
+    "Insufficient provisions in storage":"Ve skladu není dostatek zásob na cestu.",
+    "Insufficient currency in storage":"Ve skladu není dostatek stříbra nebo zlata.",
+    "Insufficient stone in storage":"Ve skladu není dostatek kamene.",
+    "Insufficient lumber in storage":"Ve skladu není dostatek řeziva nebo tvrdého dřeva.",
   };
   return translations[message] ?? message;
 }
 
-export function createReconServer(runtime: MatchRuntime) {
+export function createReconServer(runtime: MatchRuntime, options: { resourceBoxToken?: string | undefined } = {}) {
   return createServer(async (request, response) => {
     const url = new URL(request.url ?? "/", "http://local");
     try {
       if (url.pathname === "/") { response.writeHead(302, { location:"/admin" }); response.end(); return; }
       if (url.pathname === "/admin") { html(response, page("Správa hry", "/assets/admin.js")); return; }
+      if (url.pathname === "/depo-mux") { html(response, page("USB hub skladů", "/assets/depo-mux.js")); return; }
       const teamPage = url.pathname.match(/^\/game\/([a-z0-9_-]+)$/);
       if (teamPage) {
         const teamId = teamPage[1]!;
         runtime.engine.teamView(teamId);
         html(response, page("Organizátor týmu", "/assets/team.js", { teamId })); return;
       }
-      const asset = url.pathname.match(/^\/assets\/(admin|team|shared|request-id)\.js$/);
+      const asset = url.pathname.match(/^\/assets\/(admin|team|shared|request-id|depo-mux)\.js$/);
       if (asset) {
         const contents = await readFile(path.join(currentDirectory, "..", "client", `${asset[1]}.js`));
         response.writeHead(200, { "content-type":"text/javascript; charset=utf-8", "cache-control":"no-store" }); response.end(contents); return;
@@ -141,6 +172,58 @@ export function createReconServer(runtime: MatchRuntime) {
         await runtime.execute(async engine=>{await engine.idempotent(requestId,async()=>engine.configureMovementSpeeds(speeds));});
         json(response,200,{ok:true}); return;
       }
+      if (url.pathname === "/api/admin/config/economy" && request.method === "POST") {
+        const data=await body(request); const requestId=requiredString(data,"requestId");
+        const recruitment=data.recruitmentCosts;
+        if (!recruitment || typeof recruitment!=="object" || Array.isArray(recruitment)) throw new Error("Invalid recruitment costs");
+        const values=recruitment as Record<string,unknown>;
+        const economy:EconomyConfig={
+          recruitmentCosts:{scout:resourceCost(values.scout,"scout recruitment cost"),patrol:resourceCost(values.patrol,"patrol recruitment cost"),builder:resourceCost(values.builder,"builder recruitment cost")},
+          towerCost:resourceCost(data.towerCost,"tower cost"),
+        };
+        await runtime.execute(async engine=>{await engine.idempotent(requestId,async()=>engine.configureEconomy({
+          economy,
+          patrolTravelProvisionsPerKm:numberRecord(data.patrolTravelProvisionsPerKm,"patrol travel rates"),
+          scoutTravelProvisionsPerKm:numberRecord(data.scoutTravelProvisionsPerKm,"scout travel rates"),
+          builderTravelProvisionsPerKm:requiredNumber(data,"builderTravelProvisionsPerKm",0,1_000),
+        }));});
+        json(response,200,{ok:true,economy:runtime.engine.state.config.economy}); return;
+      }
+      if (url.pathname === "/api/world/storage" && request.method === "GET") {
+        if (!boxAuthorized(request,options.resourceBoxToken??process.env.RESOURCE_BOX_TOKEN)) { json(response,401,{error:"unauthorized"}); return; }
+        json(response,200,{sequence:runtime.engine.lastSequence,storage:runtime.engine.state.resourceStorage}); return;
+      }
+      if (url.pathname === "/api/world/storage" && request.method === "POST") {
+        if (!boxAuthorized(request,options.resourceBoxToken??process.env.RESOURCE_BOX_TOKEN)) { json(response,401,{error:"unauthorized"}); return; }
+        const data=await body(request);
+        await depositResources(runtime,data);
+        json(response,200,{ok:true,storage:runtime.engine.state.resourceStorage,sequence:runtime.engine.lastSequence}); return;
+      }
+      if (url.pathname === "/api/world/depo-mux" && request.method === "POST") {
+        if (!boxAuthorized(request,options.resourceBoxToken??process.env.RESOURCE_BOX_TOKEN)) { json(response,401,{error:"unauthorized"}); return; }
+        const data=await body(request);
+        if (!Array.isArray(data.messages)||data.messages.length<1||data.messages.length>64) throw new Error("Mux requires 1-64 messages");
+        const responses=[];
+        for (const raw of data.messages) {
+          let messageId="unknown";
+          try {
+            if (!raw||typeof raw!=="object"||Array.isArray(raw)) throw new Error("Invalid mux message");
+            const message=raw as Record<string,unknown>;
+            messageId=requiredString(message,"messageId");
+            const type=requiredString(message,"type");
+            const depoId=requiredString(message,"depoId");
+            const teamId=requiredString(message,"teamId");
+            const team=runtime.engine.state.teams.find(candidate=>candidate.id===teamId);
+            if (!team) throw new Error("Unknown team");
+            if (type==="deposit") await depositResources(runtime,message);
+            else if (type!=="status") throw new Error("Unknown mux message type");
+            responses.push({messageId,depoId,ok:true,sequence:runtime.engine.lastSequence,storage:runtime.engine.state.resourceStorage,team:{id:team.id,displayName:team.displayName,color:team.color}});
+          } catch (caught) {
+            responses.push({messageId,ok:false,error:czechError(caught)});
+          }
+        }
+        json(response,200,{responses}); return;
+      }
       if (url.pathname==="/api/admin/simulation/run"&&request.method==="POST") {
         if (runtime.engine.state.phase!=="draft") throw new Error("Expected match phase draft");
         const data=await body(request); const preview=await runtime.store.readMapPreview();
@@ -155,11 +238,12 @@ export function createReconServer(runtime: MatchRuntime) {
           scout:requiredNumber(data,"scout",1,5_000),patrol:requiredNumber(data,"patrol",1,5_000),
           builder:requiredNumber(data,"builder",1,5_000),bandit:requiredNumber(data,"bandit",1,5_000),
         };
-        if (!Array.isArray(data.coinIncomeRates)||!data.coinIncomeRates.every(rate=>typeof rate==="number"&&Number.isFinite(rate))) throw new Error("Coin income rates are invalid");
+        if (!Array.isArray(data.resourceIncomeScenarios)||data.resourceIncomeScenarios.some(scenario=>!scenario||typeof scenario!=="object"||Array.isArray(scenario))) throw new Error("Resource income scenarios are invalid");
+        const resourceIncomeScenarios=data.resourceIncomeScenarios.map(raw=>Object.fromEntries(resourceKinds.map(kind=>[kind,(raw as Record<string,unknown>)[kind]])) as ResourceStorage);
         const result=await simulatePlayers({
           map:preview.map,config,team,ticksPerSecond:requiredNumber(data,"ticksPerSecond",.25,50),
           trials:requiredNumber(data,"trials",1,30,true),maxRealMinutes:requiredNumber(data,"maxRealMinutes",10,240,true),
-          coinIncomeRates:data.coinIncomeRates as number[],
+          resourceIncomeScenarios,
           seed:`${preview.map.id}:${teamId}`,
         });
         json(response,200,{result}); return;
@@ -176,6 +260,7 @@ export function createReconServer(runtime: MatchRuntime) {
         await runtime.execute(async (engine) => {
           await engine.idempotent(requestId, async () => {
             if (action === "start") {
+              const banditCount="banditCount" in data?requiredNumber(data,"banditCount",0,500,true):undefined;
               if (storedPreview) {
                 const campNodeId=storedPreview.map.defaultCampNodeId;
                 if (!campNodeId) throw new Error("Playable map requires at least two POIs");
@@ -184,6 +269,7 @@ export function createReconServer(runtime: MatchRuntime) {
                   scout:requiredNumber(data,"scout",1,5_000),patrol:requiredNumber(data,"patrol",1,5_000),
                   builder:requiredNumber(data,"builder",1,5_000),bandit:requiredNumber(data,"bandit",1,5_000),
                 };
+                if (banditCount!==undefined) config.banditCount=banditCount;
                 await engine.configureMap(storedPreview.map,config,campNodeId);
               } else if ("seed" in data) {
                 const generated=generatedMap(data);
@@ -193,12 +279,21 @@ export function createReconServer(runtime: MatchRuntime) {
                   scout:requiredNumber(data,"scout",1,5_000),patrol:requiredNumber(data,"patrol",1,5_000),
                   builder:requiredNumber(data,"builder",1,5_000),bandit:requiredNumber(data,"bandit",1,5_000),
                 };
+                if (banditCount!==undefined) config.banditCount=banditCount;
                 await engine.configureMap(generated.map,config,generated.campNodeId);
+              } else if (banditCount!==undefined) {
+                const config=structuredClone(engine.state.config); config.banditCount=banditCount;
+                await engine.configureMap(engine.state.map,config,engine.state.campNodeId);
               }
               await engine.start();
             } else if (action === "pause") await engine.pause();
             else if (action === "resume") await engine.resume(); else if (action === "end") await engine.end();
-            else if (action === "reveal") await engine.reveal(); else throw new Error("Neznámý povel správce");
+            else if (action === "reveal") await engine.reveal();
+            else if (action === "newGame") await engine.resetForNewGame();
+            else if (action === "banditAdd") await engine.addBanditToRecovery();
+            else if (action === "banditDispatch") await engine.dispatchRecoveringBanditNow(requiredString(data,"banditId"));
+            else if (action === "banditRemove") await engine.removeRecoveringBandit(requiredString(data,"banditId"));
+            else throw new Error("Neznámý povel správce");
           });
         });
         json(response, 200, { ok:true }); return;
@@ -242,4 +337,11 @@ export function createReconServer(runtime: MatchRuntime) {
       json(response, 400, { error:czechError(caught) });
     }
   });
+}
+
+function boxAuthorized(request:IncomingMessage,expected:string|undefined):boolean {
+  const header=request.headers.authorization;
+  if (!expected||!header?.startsWith("Bearer ")) return false;
+  const supplied=Buffer.from(header.slice(7)); const wanted=Buffer.from(expected);
+  return supplied.length===wanted.length&&timingSafeEqual(supplied,wanted);
 }

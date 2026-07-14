@@ -1,5 +1,11 @@
 export type MatchPhase = "draft" | "running" | "paused" | "ended" | "revealed";
 export type UnitType = "scout" | "patrol" | "builder";
+export type ResourceKind = "provisions" | "silver" | "gold" | "stone" | "cut_stone" | "lumber" | "hardwood";
+export type CostMaterial = "provisions" | "currency" | "stone" | "lumber";
+export type ResourceCost = Partial<Record<CostMaterial, number>>;
+export type ResourceAllocation = Partial<Record<ResourceKind, number>>;
+export type ResourceStorage = Record<ResourceKind, number>;
+export type ResourceDeposit = Partial<Record<ResourceKind, number>>;
 export type UnitStatus = "available" | "mission" | "recruiting";
 export type MissionType = "scout" | "patrol" | "construction" | "bait" | "transfer";
 export type ReportStatus = "new" | "read" | "delivered";
@@ -80,13 +86,17 @@ export interface GameConfig {
   scoutSiteCampSearchKm: number;
   constructionMinutes: number;
   recruitmentMinutes: Record<UnitType, number>;
+  economy: EconomyConfig;
   banditCount: number;
   banditInitialActiveFraction: number;
   banditRestMinutes: [number, number];
   banditPauseMinutes: number;
-  banditDestinationMinKm: number;
-  banditDestinationMaxKm: number;
   defaultDetectionCurves: Record<SourceType, DetectionPoint[]>;
+}
+
+export interface EconomyConfig {
+  recruitmentCosts: Record<UnitType, ResourceCost>;
+  towerCost: ResourceCost;
 }
 
 export interface TeamConfig {
@@ -151,6 +161,7 @@ export interface Mission {
   startsAtMinute: number;
   endsAtMinute: number;
   travelCost: number;
+  resourceCost?: ResourceCost;
   status: "active" | "completed" | "cancelled";
   bufferedObservations: BufferedObservation[];
   outpostId?: string;
@@ -194,6 +205,7 @@ export interface MatchState {
   simMinute: number;
   map: RoadMap;
   config: GameConfig;
+  resourceStorage: ResourceStorage;
   teams: TeamConfig[];
   campNodeId: string;
   stations: Station[];
@@ -213,20 +225,25 @@ export type DomainEventType =
   | "match.created"
   | "match.mapConfigured"
   | "match.speedsConfigured"
+  | "match.economyConfigured"
   | "match.started"
   | "match.paused"
   | "match.resumed"
   | "match.ended"
   | "match.revealed"
+  | "match.reset"
   | "mission.dispatched"
   | "mission.completed"
   | "mission.cancelled"
+  | "resources.deposited"
   | "outpost.activated"
   | "bait.activated"
   | "bait.assigned"
   | "unit.recruitmentStarted"
   | "unit.recruited"
   | "bandit.journeyStarted"
+  | "bandit.journeysReplaced"
+  | "bandit.removed"
   | "observation.detected"
   | "camp.discovered"
   | "report.created"
@@ -251,6 +268,8 @@ export interface TeamView {
   simMinute: number;
   map: RoadMap;
   team: TeamConfig;
+  economy: EconomyConfig;
+  resourceStorage: ResourceStorage;
   stations: Station[];
   baits: Bait[];
   units: Unit[];

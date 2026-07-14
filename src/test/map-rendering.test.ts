@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { detectionCurveSvg, mapSvg, missionProgress, missionRouteTooltipCs, stationsSvg } from "../client/shared.js";
+import { detectionCurveSvg, gridColumnName, mapSvg, missionProgress, missionRouteTooltipCs, realSecondsCs, stationsSvg } from "../client/shared.js";
 import { baseRoundTripKm } from "../domain/map-config.js";
 import { mapGridLayout } from "../domain/graph.js";
 import { MatchEngine } from "../domain/engine.js";
@@ -15,6 +15,7 @@ test("omniscient map renders active mission units at interpolated positions", as
     teams: exampleTeams(),
     campNodeId: "E2",
   }, async () => undefined);
+  await engine.depositResources("test_depo","04A1B2C3",1,{provisions:255});
   await engine.start();
   const mission=await engine.dispatchScout("modra", "scout-modra-1", "N1", 0);
   await engine.tick((mission.endsAtMinute-engine.state.simMinute)/4);
@@ -24,6 +25,7 @@ test("omniscient map renders active mission units at interpolated positions", as
     stations: engine.state.stations,
     routes: engine.state.missions.map((activeMission) => ({id:activeMission.id,nodeIds:activeMission.routeNodeIds,color:"#dc2626",label:"Modří & průzkumník"})),
     adminState: engine.state,
+    ticksPerSecond:2,
   });
 
   assert.match(svg, /data-mission-unit="mission-/);
@@ -36,6 +38,12 @@ test("omniscient map renders active mission units at interpolated positions", as
   assert.match(tooltip,/Konec: 1\. den/);
   assert.match(tooltip,/Průběh: 25 %/);
   assert.match(tooltip,/Cíl \/ trasa: N1/);
+  const adminTooltip=missionRouteTooltipCs(mission,engine.state.simMinute,"Modří",2);
+  assert.match(adminTooltip,/Odjezd: před \d+ s/);
+  assert.match(adminTooltip,/ETA: za \d+ s/);
+  assert.match(adminTooltip,/Průběh: 25 %/);
+  assert.match(svg,/ETA: za \d+ s · Průběh: 25 %/);
+  assert.equal(realSecondsCs(30,2),"15 s");
 });
 
 test("team stations use team colors and nested sizes at a shared node",()=>{
@@ -71,23 +79,24 @@ test("all placeable road nodes share one visual",()=>{
   assert.doesNotMatch(svg,/osm-node|osm-junction|poi-node|placeable-node/);
 });
 
-test("map grid is capped at A-Z and uses pointer-inert vector labels",()=>{
+test("map grid uses Excel-style pointer-inert vector labels beyond Z",()=>{
   const map={
     id:"large-grid",name:"Large grid",defaultBaseNodeId:"A",gridCellKm:1,
-    nodes:[{id:"A",x:0,y:0},{id:"B",x:1_000,y:1_000}],
-    edges:[{a:"A",b:"B",distanceKm:1_414}],
+    nodes:[{id:"A",x:0,y:0},{id:"B",x:30,y:30}],
+    edges:[{a:"A",b:"B",distanceKm:42}],
   };
   const grid=mapGridLayout(map);
   const svg=mapSvg({map,stations:[]});
-  assert.equal(grid.columns,26);
-  assert.equal(grid.rows,26);
+  assert.ok(grid.columns>26);
+  assert.ok(grid.rows>26);
   assert.match(svg,/data-grid-label="A"/);
   assert.match(svg,/data-grid-label="Z"/);
-  assert.doesNotMatch(svg,/data-grid-label="AA"/);
+  assert.match(svg,/data-grid-label="AA"/);
   assert.doesNotMatch(svg,/<text\b/);
   const letterPath=svg.match(/data-grid-label="A"[^>]*d="([^"]+)"/)?.[1];
   const rowPath=svg.match(/data-grid-label="1"[^>]*d="([^"]+)"/)?.[1];
   assert.ok(letterPath&&rowPath&&letterPath!==rowPath,"top-left A and 1 labels must use separate positions");
+  assert.deepEqual([0,25,26,27,51,52,701,702].map(gridColumnName),["A","Z","AA","AB","AZ","BA","ZZ","AAA"]);
 });
 
 test("detection curves render probability alpha at true map distances",()=>{

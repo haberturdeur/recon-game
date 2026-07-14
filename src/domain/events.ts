@@ -1,14 +1,23 @@
 import type { Bait, DomainEvent, MatchState, Mission, Report, Station, Unit, BanditJourney, Discovery, BufferedObservation, GameConfig, RoadMap } from "./types.js";
+import { defaultEconomyConfig, normalizeResourceState, spendResources } from "./resources.js";
 
 export function applyEvent(current: MatchState | undefined, event: DomainEvent): MatchState {
-  if (event.type === "match.created") {
-    return structuredClone(event.payload as MatchState);
+  if (event.type === "match.created"||event.type==="match.reset") {
+    const payload=event.type==="match.reset"?(event.payload as {state:MatchState}).state:event.payload as MatchState;
+    const created = structuredClone(payload);
+    created.resourceStorage = normalizeResourceState(created.resourceStorage);
+    created.config.economy ??= defaultEconomyConfig();
+    created.processedIdempotencyKeys??=[];
+    if (event.idempotencyKey&&!created.processedIdempotencyKeys.includes(event.idempotencyKey)) created.processedIdempotencyKeys.push(event.idempotencyKey);
+    return created;
   }
   if (!current) throw new Error(`Cannot apply ${event.type} before match.created`);
   const state = current;
   state.simMinute = event.simMinute;
   state.processedIdempotencyKeys ??= [];
   state.baits ??= [];
+  state.resourceStorage = normalizeResourceState(state.resourceStorage);
+  state.config.economy ??= defaultEconomyConfig();
   if (event.idempotencyKey && !state.processedIdempotencyKeys.includes(event.idempotencyKey)) {
     state.processedIdempotencyKeys.push(event.idempotencyKey);
   }
@@ -23,13 +32,28 @@ export function applyEvent(current: MatchState | undefined, event: DomainEvent):
       break;
     }
     case "match.speedsConfigured": state.config.speedKmPerHour=structuredClone((event.payload as {speeds:GameConfig["speedKmPerHour"]}).speeds); break;
+    case "match.economyConfigured": {
+      const payload = event.payload as {
+        economy: GameConfig["economy"];
+        patrolTravelProvisionsPerKm: Record<string, number>;
+        scoutTravelProvisionsPerKm: Record<string, number>;
+        builderTravelProvisionsPerKm: number;
+      };
+      state.config.economy = structuredClone(payload.economy);
+      for (const [tierId, rate] of Object.entries(payload.patrolTravelProvisionsPerKm)) if (state.config.patrolTiers[tierId]) state.config.patrolTiers[tierId]!.travelCostPerKm = rate;
+      for (const [tierId, rate] of Object.entries(payload.scoutTravelProvisionsPerKm)) if (state.config.scoutTiers[tierId]) state.config.scoutTiers[tierId]!.travelCostPerKm = rate;
+      state.config.builderTravelCostPerKm = payload.builderTravelProvisionsPerKm;
+      break;
+    }
     case "match.started": state.phase = "running"; break;
     case "match.paused": state.phase = "paused"; break;
     case "match.resumed": state.phase = "running"; break;
     case "match.ended": state.phase = "ended"; break;
     case "match.revealed": state.phase = "revealed"; break;
     case "mission.dispatched": {
-      const mission = structuredClone((event.payload as { mission: Mission }).mission);
+      const payload = event.payload as { mission: Mission; resourceSpend?: Parameters<typeof spendResources>[1] };
+      if (payload.resourceSpend) spendResources(state.resourceStorage, payload.resourceSpend);
+      const mission = structuredClone(payload.mission);
       state.missions.push(mission);
       const unit = state.units.find((candidate) => candidate.id === mission.unitId);
       if (unit) unit.status = "mission";
@@ -69,7 +93,21 @@ export function applyEvent(current: MatchState | undefined, event: DomainEvent):
       state.bandits.push(structuredClone(payload.journey));
       break;
     }
-    case "unit.recruitmentStarted": state.units.push(structuredClone((event.payload as { unit: Unit }).unit)); break;
+    case "resources.deposited": {
+      const payload = event.payload as { resources: Partial<Record<keyof MatchState["resourceStorage"], number>> };
+      for (const [resource, quantity] of Object.entries(payload.resources)) if (quantity !== undefined) {
+        const key = resource as keyof MatchState["resourceStorage"];
+        if (!Number.isSafeInteger(quantity) || quantity < 1 || quantity > 255 || state.resourceStorage[key] > Number.MAX_SAFE_INTEGER - quantity) throw new Error("Invalid resource deposit");
+        state.resourceStorage[key] += quantity;
+      }
+      break;
+    }
+    case "unit.recruitmentStarted": {
+      const payload = event.payload as { unit: Unit; resourceSpend?: Parameters<typeof spendResources>[1] };
+      if (payload.resourceSpend) spendResources(state.resourceStorage, payload.resourceSpend);
+      state.units.push(structuredClone(payload.unit));
+      break;
+    }
     case "unit.recruited": {
       const { unitId } = event.payload as { unitId: string };
       const unit = state.units.find((candidate) => candidate.id === unitId);
@@ -80,6 +118,17 @@ export function applyEvent(current: MatchState | undefined, event: DomainEvent):
       const journey = structuredClone((event.payload as { journey: BanditJourney }).journey);
       state.bandits = state.bandits.filter((candidate) => candidate.teamId !== journey.teamId || candidate.banditId !== journey.banditId);
       state.bandits.push(journey);
+      break;
+    }
+    case "bandit.journeysReplaced": {
+      const payload=event.payload as {banditId:string;journeys:BanditJourney[]};
+      state.bandits=state.bandits.filter(candidate=>candidate.banditId!==payload.banditId);
+      state.bandits.push(...structuredClone(payload.journeys));
+      break;
+    }
+    case "bandit.removed": {
+      const {banditId}=event.payload as {banditId:string};
+      state.bandits=state.bandits.filter(candidate=>candidate.banditId!==banditId);
       break;
     }
     case "observation.detected": {
