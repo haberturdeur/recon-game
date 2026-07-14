@@ -13,7 +13,7 @@ interface TerrainBlob { feature:MapFeature; kind:TerrainKind; center:Point; radi
 interface GridCell extends Point { index:number; column:number; row:number; blocked:boolean; forest:boolean; localCost:number; }
 interface PoiConnection { a:number; b:number; distanceKm:number; }
 
-const defaults={widthKm:400,heightKm:400,gridSize:101,poiCount:500,loopRatio:.32,lakeCount:3,mountainCount:5,forestCount:11,roadReuse:.38,forestCost:1.65,centerDensityBias:2.2,thirdConnectionRatio:.35};
+const defaults={widthKm:400,heightKm:400,gridSize:301,poiCount:500,loopRatio:.32,lakeCount:3,mountainCount:5,forestCount:11,roadReuse:.38,forestCost:1.65,centerDensityBias:2.2,thirdConnectionRatio:.35};
 
 function seedNumber(seed:string):number {
   let value=2_166_136_261;
@@ -69,7 +69,8 @@ function buildGrid(size:number,width:number,height:number,blockedBlobs:TerrainBl
   });
 }
 
-function gridNeighbors(cell:GridCell,cells:GridCell[],size:number,blockedBlobs:TerrainBlob[]):GridCell[] {
+function gridNeighbors(cell:GridCell,cells:GridCell[],size:number,cache:Array<GridCell[]|undefined>):GridCell[] {
+  const cached=cache[cell.index]; if (cached) return cached;
   const result:GridCell[]=[];
   for (let rowOffset=-1;rowOffset<=1;rowOffset+=1) for (let columnOffset=-1;columnOffset<=1;columnOffset+=1) {
     if (rowOffset===0&&columnOffset===0) continue;
@@ -77,11 +78,9 @@ function gridNeighbors(cell:GridCell,cells:GridCell[],size:number,blockedBlobs:T
     if (row<0||column<0||row>=size||column>=size) continue;
     const neighbor=cells[row*size+column]!; if (neighbor.blocked) continue;
     if (rowOffset!==0&&columnOffset!==0&&(cells[cell.row*size+column]!.blocked||cells[row*size+cell.column]!.blocked)) continue;
-    const clipsObstacle=Array.from({length:7},(_,sample)=>({x:cell.x+(neighbor.x-cell.x)*sample/6,y:cell.y+(neighbor.y-cell.y)*sample/6})).some(point=>blockedBlobs.some(blob=>blobContains(blob,point,1.15)||pointInPolygon(point,blob.feature.points)));
-    if (clipsObstacle) continue;
     result.push(neighbor);
   }
-  return result;
+  cache[cell.index]=result; return result;
 }
 
 class MinHeap {
@@ -91,14 +90,14 @@ class MinHeap {
   get size() { return this.values.length; }
 }
 
-function findGridPath(cells:GridCell[],size:number,start:number,end:number,blockedBlobs:TerrainBlob[],roadUse:Map<string,number>,forestCost:number,reuse:number,forbiddenStartEdges=new Set<string>()):number[] {
+function findGridPath(cells:GridCell[],size:number,start:number,end:number,neighborCache:Array<GridCell[]|undefined>,roadUse:Map<string,number>,forestCost:number,reuse:number,forbiddenStartEdges=new Set<string>()):number[] {
   const distances=new Float64Array(cells.length); distances.fill(Infinity); distances[start]=0;
   const previous=new Int32Array(cells.length); previous.fill(-1); const heap=new MinHeap(); heap.push({index:start,score:0});
   while (heap.size>0) {
     const current=heap.pop()!; const cell=cells[current.index]!;
     const expected=distances[current.index]!+distance(cell,cells[end]!)*Math.min(reuse,1)*.72;
     if (current.score>expected+1e-8) continue; if (current.index===end) break;
-    for (const neighbor of gridNeighbors(cell,cells,size,blockedBlobs)) {
+    for (const neighbor of gridNeighbors(cell,cells,size,neighborCache)) {
       const edgeKey=gridEdgeKey(cell.index,neighbor.index); if (current.index===start&&forbiddenStartEdges.has(edgeKey)) continue;
       if (cell.row!==neighbor.row&&cell.column!==neighbor.column&&!roadUse.has(edgeKey)) {
         const opposite=gridEdgeKey(cell.row*size+neighbor.column,neighbor.row*size+cell.column);
@@ -166,7 +165,7 @@ function roadDistance(start:number,end:number,cells:GridCell[],neighbors:Map<num
   return Infinity;
 }
 
-function addThirdConnections(random:()=>number,ratio:number,pois:number[],cells:GridCell[],size:number,blocked:TerrainBlob[],roadUse:Map<string,number>,roadNeighbors:Map<number,Set<number>>,forestCost:number):number {
+function addThirdConnections(random:()=>number,ratio:number,pois:number[],cells:GridCell[],size:number,neighborCache:Array<GridCell[]|undefined>,roadUse:Map<string,number>,roadNeighbors:Map<number,Set<number>>,forestCost:number):number {
   if (ratio<=0) return 0;
   const candidates=pois.filter(index=>(roadNeighbors.get(index)?.size??0)===2).map(index=>({index,order:random()})).sort((a,b)=>a.order-b.order);
   const requested=Math.round(candidates.length*ratio); let added=0;
@@ -180,7 +179,7 @@ function addThirdConnections(random:()=>number,ratio:number,pois:number[],cells:
     }).sort((a,b)=>b.score-a.score);
     for (const target of targets) {
       let path:number[];
-      try { path=findGridPath(cells,size,candidate.index,target.index,blocked,roadUse,forestCost,.88,forbidden); }
+      try { path=findGridPath(cells,size,candidate.index,target.index,neighborCache,roadUse,forestCost,.88,forbidden); }
       catch { continue; }
       const newEdges=path.slice(1).filter((index,offset)=>!roadUse.has(gridEdgeKey(path[offset]!,index))).length;
       if (newEdges<2) continue;
@@ -239,7 +238,7 @@ export function generateOrganicMap(options:OrganicMapOptions):RoadMap {
   const loopRatio=options.loopRatio??defaults.loopRatio; const lakeCount=options.lakeCount??defaults.lakeCount; const mountainCount=options.mountainCount??defaults.mountainCount;
   const forestCount=options.forestCount??defaults.forestCount; const roadReuse=options.roadReuse??defaults.roadReuse; const forestCost=options.forestCost??defaults.forestCost; const centerDensityBias=options.centerDensityBias??defaults.centerDensityBias; const thirdConnectionRatio=options.thirdConnectionRatio??defaults.thirdConnectionRatio;
   if (width<20||height<20) throw new Error("Organic map dimensions must be at least 20 km");
-  if (!Number.isInteger(size)||size<15||size>101||size%2===0) throw new Error("Organic map grid size must be an odd integer from 15 to 101");
+  if (!Number.isInteger(size)||size<15||size>301||size%2===0) throw new Error("Organic map grid size must be an odd integer from 15 to 301");
   if (!Number.isInteger(poiCount)||poiCount<0||poiCount>500) throw new Error("Organic map POI count is outside the supported range");
   if (loopRatio<0||loopRatio>1||roadReuse<=0||roadReuse>1||forestCost<1||centerDensityBias<0||centerDensityBias>6||thirdConnectionRatio<0||thirdConnectionRatio>1) throw new Error("Organic map routing parameters are invalid");
 
@@ -247,8 +246,8 @@ export function generateOrganicMap(options:OrganicMapOptions):RoadMap {
   const blocked=[...lakes,...mountains]; const cells=buildGrid(size,width,height,blocked,forests,random);
   if (poiCount===0) return {id:options.id??`organic-${options.seed.replace(/[^a-z0-9]+/gi,"-").toLowerCase()}`,name:options.name??"Generovaná krajina",nodes:[{id:"B001",x:0,y:0,kind:"junction"}],edges:[],defaultBaseNodeId:"B001",gridCellKm:10,features:[...forests.map(blob=>blob.feature),...mountains.map(blob=>blob.feature),...lakes.map(blob=>blob.feature)]};
   const pois=selectPois(random,cells,size,poiCount,width,height,centerDensityBias);
-  const roadUse=new Map<string,number>(); const roadNeighbors=new Map<number,Set<number>>(); const primary=primaryConnections(pois,cells);
-  for (const connection of primary) addPath(findGridPath(cells,size,pois[connection.a]!,pois[connection.b]!,blocked,roadUse,forestCost,roadReuse),roadUse,roadNeighbors);
+  const neighborCache:Array<GridCell[]|undefined>=[]; const roadUse=new Map<string,number>(); const roadNeighbors=new Map<number,Set<number>>(); const primary=primaryConnections(pois,cells);
+  for (const connection of primary) addPath(findGridPath(cells,size,pois[connection.a]!,pois[connection.b]!,neighborCache,roadUse,forestCost,roadReuse),roadUse,roadNeighbors);
 
   const primaryKeys=new Set(primary.map(connection=>gridEdgeKey(connection.a,connection.b))); const loopCandidates:PoiConnection[]=[]; const loopKeys=new Set<string>();
   for (let a=0;a<pois.length;a+=1) {
@@ -256,8 +255,8 @@ export function generateOrganicMap(options:OrganicMapOptions):RoadMap {
     for (const {b,direct} of nearby) { const key=gridEdgeKey(a,b); if (primaryKeys.has(key)||loopKeys.has(key)) continue; loopKeys.add(key); const current=roadDistance(pois[a]!,pois[b]!,cells,roadNeighbors); loopCandidates.push({a,b,distanceKm:current/direct*between(random,.9,1.1)}); }
   }
   loopCandidates.sort((a,b)=>b.distanceKm-a.distanceKm); let addedLoops=0;
-  for (const connection of loopCandidates) { if (addedLoops>=Math.round(poiCount*loopRatio)) break; const path=findGridPath(cells,size,pois[connection.a]!,pois[connection.b]!,blocked,roadUse,forestCost,Math.max(roadReuse,.72)); if (addPath(path,roadUse,roadNeighbors)>0) addedLoops+=1; }
-  addThirdConnections(random,thirdConnectionRatio,pois,cells,size,blocked,roadUse,roadNeighbors,forestCost);
+  for (const connection of loopCandidates) { if (addedLoops>=Math.round(poiCount*loopRatio)) break; const path=findGridPath(cells,size,pois[connection.a]!,pois[connection.b]!,neighborCache,roadUse,forestCost,Math.max(roadReuse,.72)); if (addPath(path,roadUse,roadNeighbors)>0) addedLoops+=1; }
+  addThirdConnections(random,thirdConnectionRatio,pois,cells,size,neighborCache,roadUse,roadNeighbors,forestCost);
 
   const poiSet=new Set(pois); const retained=new Set([...roadNeighbors].filter(([index,adjacent])=>adjacent.size!==2||poiSet.has(index)).map(([index])=>index)); const chains=splitParallelChains(retained,roadNeighbors);
   const nodeIds=new Map<number,string>(); pois.forEach((cellIndex,index)=>nodeIds.set(cellIndex,`P${String(index+1).padStart(3,"0")}`));

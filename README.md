@@ -13,9 +13,17 @@ events, configuration keys, and developer documentation are English.
 The first runnable vertical slice is implemented. It includes the
 authoritative simulation, JSONL event log and snapshots, Czech LAN interfaces,
 private team projections, scouts, patrols, construction, outposts, recruitment,
-transfers, bandit movement and detection, reports, and discovery standings.
-The default world uses twelve bandits: six begin already spread along their
-first journeys, while six depart in twenty-minute simulated intervals.
+transfers, one-use bandit bait, bandit movement and detection, reports, and
+discovery standings.
+The default world uses twelve bandit copies per team: six begin already spread
+along their first journeys, while six depart in twenty-minute simulated
+intervals.
+An organizer may order a builder to construct bait on a reachable road node.
+Each team has private copies of the same baseline bandit journeys. Once active,
+bait reroutes only that team's earliest bandit copy that has not departed yet
+and is consumed by that assignment; other teams keep the original route. The
+logical bandit waits for all team copies to return before every subsequent set
+of synchronized departures.
 
 OSM map curation can import an online extract into an offline game bundle.
 Printable PDF maps and the polished replay viewer remain deferred as specified.
@@ -36,8 +44,12 @@ npm start
 
 Open `http://localhost:8787/admin`. Team pages are available at:
 
-- `http://localhost:8787/game/modry`
-- `http://localhost:8787/game/cerveny`
+- `http://localhost:8787/game/cervena`
+- `http://localhost:8787/game/zluta`
+- `http://localhost:8787/game/modra`
+- `http://localhost:8787/game/zelena`
+- `http://localhost:8787/game/oranzova`
+- `http://localhost:8787/game/fialova`
 
 The server prints usable LAN addresses at startup. Match data is stored under
 `data/demo/`. Set `RECON_DATA_DIR`, `RECON_MATCH_ID`, `RECON_SEED`,
@@ -78,7 +90,8 @@ unlimited-money control. It may buy one arbitrary unit every ten real minutes;
 the current coverage policy chooses another scout. Results form a grid of coin
 income versus median solve time; hovering or focusing a cell reveals solve
 rate, percentiles, range, coins, purchases, mission count, and bandit reports
-used by the strategy.
+used by the strategy. The report-analysis strategy may also build bait at an
+active outpost; simulator tooltips report how many baits were completed.
 
 ## Large test map
 
@@ -107,13 +120,18 @@ RECON_MAP=organic RECON_MAP_SEED=organic-demo \
 RECON_MATCH_ID=organic-test npm start
 ```
 
-While a match is in preparation, the admin page includes **Generátor mapy**.
-Its default 500 POIs use a 101 × 101 routing grid, which gives dense maps more
+The admin page uses one full-screen map for both preparation and the live
+omniscient view. Game controls and status use a collapsible left panel; map
+generation, movement settings, and simulation use a collapsible right panel.
+Map markers retain a minimum screen size when zooming out.
+While a match is in preparation, one panel contains **Generátor mapy**.
+Its default 500 POIs use a 301 × 301 routing grid, which gives dense maps more
 varied road geometry than the earlier coarse grid.
-Its sliders update a temporary preview after a short pause; **Použít tuto mapu**
-stores that exact configuration in the match event log. The selected map is
-locked as soon as the game starts. This is the normal, hands-off way to create
-and compare maps. The preview can also display each team's base, outpost,
+Changing sliders does not run the expensive generator. **Vygenerovat mapu**
+explicitly creates and stores a new preview beside the match data; reopening the
+admin page restores that map and its settings. **Spustit hru** locks the stored
+preview and the visible movement speeds, without regenerating it, and turns the
+same map into the live view. The preview can also display each team's base, outpost,
 stationary scout, or patrol detection curve at true map scale; fill alpha represents the
 probability of detection per hour. Move the cursor over the map, or tap it on a
 touch device, to position the detection probe.
@@ -125,7 +143,7 @@ npm run map:generate -- \
   --seed organic-demo \
   --name "Generovaná krajina" \
   --width 400 --height 400 \
-  --grid 101 --pois 500 --center-density-bias 2.2 --loop-ratio 0.32 \
+  --grid 301 --pois 500 --center-density-bias 2.2 --loop-ratio 0.32 \
   --third-connection-ratio 0.35 \
   --lakes 3 --mountains 5 --forests 11 \
   --road-reuse 0.38 --forest-cost 1.65

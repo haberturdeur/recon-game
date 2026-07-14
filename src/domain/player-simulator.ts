@@ -31,6 +31,7 @@ export interface SimulationPolicySummary {
   averageCoinsSpent:number;
   averageCoinsRemaining:number|null;
   averageBanditReportsUsed:number;
+  averageBaitsBuilt:number;
 }
 
 export interface PlayerSimulationResult {
@@ -53,6 +54,7 @@ interface TrialResult {
   coinsSpent:number;
   coinsRemaining:number|null;
   banditReportsUsed:number;
+  baitsBuilt:number;
 }
 
 interface CoveragePlan {
@@ -225,6 +227,17 @@ async function dispatchUnit(input:{
   const constructionDuration=new Map(constructionTargets.map(target=>[target.id,((input.baseDistances.get(target.id)??Infinity)*2/input.engine.state.config.speedKmPerHour.builder*60)+input.engine.state.config.constructionMinutes]));
   const constructionCost=new Map(constructionTargets.map(target=>[target.id,Math.ceil((input.baseDistances.get(target.id)??Infinity)*2*input.engine.state.config.builderTravelCostPerKm)]));
   if (input.policy==="intelligence") {
+    const baitInProgress=input.engine.state.missions.some(mission=>mission.teamId===input.unit.teamId&&mission.type==="bait"&&mission.status==="active");
+    const activeBait=input.engine.state.baits.some(bait=>bait.teamId===input.unit.teamId&&bait.status==="active");
+    const baitTarget=input.engine.state.stations.filter(station=>station.teamId===input.unit.teamId&&station.kind==="outpost").find(station=>{
+      try { return input.engine.quoteBait(input.unit.teamId,input.unit.id,station.nodeId).travelCost<=input.availableCoins+1e-9; } catch { return false; }
+    });
+    if (!baitInProgress&&!activeBait&&baitTarget) {
+      const mission=await input.engine.dispatchBait(input.unit.teamId,input.unit.id,baitTarget.nodeId);
+      const build=mission.segments.find(segment=>segment.mode==="build")!;
+      input.plans.set(mission.id,{coverageAtMinute:build.endMinute,campNodeIds:new Set()});
+      return mission.travelCost;
+    }
     const occupied=new Set([
       ...input.engine.state.stations.filter(station=>station.teamId===input.unit.teamId).map(station=>station.nodeId),
       ...input.engine.state.missions.filter(mission=>mission.teamId===input.unit.teamId&&mission.type==="construction"&&mission.status==="active").flatMap(mission=>mission.segments.filter(segment=>segment.mode==="build").map(segment=>segment.toNodeId)),
@@ -285,7 +298,7 @@ async function runTrial(options:SimulationOptions,model:SimulationModel,policy:S
       await engine.tick(1); coins+=incomePerSimMinute;
     }
     const solved=engine.state.reports.some(report=>reportContainsCamp(report.structured));
-    return {policy,solved,realMinutes:(engine.state.simMinute-startMinute)/(60*options.ticksPerSecond),unitsBought:0,missions:engine.state.missions.length,coinIncomePerRealMinute,coinsSpent,coinsRemaining:unlimitedMoney?null:coins,banditReportsUsed:0};
+    return {policy,solved,realMinutes:(engine.state.simMinute-startMinute)/(60*options.ticksPerSecond),unitsBought:0,missions:engine.state.missions.length,coinIncomePerRealMinute,coinsSpent,coinsRemaining:unlimitedMoney?null:coins,banditReportsUsed:0,baitsBuilt:0};
   }
 
   const {candidates,baseDistances,coverageByType}=model;
@@ -329,7 +342,7 @@ async function runTrial(options:SimulationOptions,model:SimulationModel,policy:S
     realMinutes:(engine.state.simMinute-startMinute)/(60*options.ticksPerSecond),
     unitsBought,
     missions:engine.state.missions.length,
-    coinIncomePerRealMinute,coinsSpent,coinsRemaining:unlimitedMoney?null:coins,banditReportsUsed,
+    coinIncomePerRealMinute,coinsSpent,coinsRemaining:unlimitedMoney?null:coins,banditReportsUsed,baitsBuilt:engine.state.baits.length,
   };
 }
 
@@ -348,6 +361,7 @@ function summarize(policy:SimulationPolicy,coinIncomePerRealMinute:number|null,r
     averageCoinsSpent:selected.reduce((sum,result)=>sum+result.coinsSpent,0)/selected.length,
     averageCoinsRemaining:coinIncomePerRealMinute===null?null:selected.reduce((sum,result)=>sum+(result.coinsRemaining??0),0)/selected.length,
     averageBanditReportsUsed:selected.reduce((sum,result)=>sum+result.banditReportsUsed,0)/selected.length,
+    averageBaitsBuilt:selected.reduce((sum,result)=>sum+result.baitsBuilt,0)/selected.length,
   };
 }
 

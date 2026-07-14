@@ -2,7 +2,8 @@ import { mkdir, open, readFile, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { applyEvent } from "../domain/events.js";
-import type { DomainEvent, MatchState } from "../domain/types.js";
+import type { OrganicMapOptions } from "../domain/organic-map.js";
+import type { DomainEvent, MatchState, RoadMap } from "../domain/types.js";
 
 interface SnapshotFile {
   schemaVersion: 1;
@@ -16,15 +17,24 @@ export interface LoadedMatch {
   events: DomainEvent[];
 }
 
+export interface StoredMapPreview {
+  schemaVersion:1;
+  settings:OrganicMapOptions;
+  map:RoadMap;
+  stats:{pois:number;nodes:number;roads:number;playable:boolean};
+}
+
 export class MatchStore {
   readonly directory: string;
   readonly eventPath: string;
   readonly snapshotPath: string;
+  readonly mapPreviewPath: string;
 
   constructor(rootDirectory: string, readonly matchId: string) {
     this.directory = path.join(rootDirectory, matchId);
     this.eventPath = path.join(this.directory, "events.jsonl");
     this.snapshotPath = path.join(this.directory, "snapshot.json");
+    this.mapPreviewPath = path.join(this.directory, "map-preview.json");
   }
 
   async append(event: DomainEvent): Promise<void> {
@@ -46,6 +56,26 @@ export class MatchStore {
     const handle = await open(temporaryPath, "r");
     try { await handle.sync(); } finally { await handle.close(); }
     await rename(temporaryPath, this.snapshotPath);
+  }
+
+  async writeMapPreview(preview:Omit<StoredMapPreview,"schemaVersion">):Promise<void> {
+    await mkdir(this.directory,{recursive:true});
+    const temporaryPath=`${this.mapPreviewPath}.${process.pid}-${randomUUID()}.tmp`;
+    await writeFile(temporaryPath,JSON.stringify({schemaVersion:1,...preview} satisfies StoredMapPreview),"utf8");
+    const handle=await open(temporaryPath,"r");
+    try { await handle.sync(); } finally { await handle.close(); }
+    await rename(temporaryPath,this.mapPreviewPath);
+  }
+
+  async readMapPreview():Promise<StoredMapPreview|undefined> {
+    try {
+      const preview=JSON.parse(await readFile(this.mapPreviewPath,"utf8")) as StoredMapPreview;
+      if (preview.schemaVersion!==1||!preview.settings||!preview.map?.id||!preview.stats) return undefined;
+      return preview;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code==="ENOENT"||error instanceof SyntaxError) return undefined;
+      throw error;
+    }
   }
 
   async load(): Promise<LoadedMatch> {

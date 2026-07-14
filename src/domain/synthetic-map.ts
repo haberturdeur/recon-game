@@ -94,7 +94,11 @@ export const defaultConfig: GameConfig = {
 
 export function exampleTeams(): TeamConfig[] {
   return [
-    { id: "modry", color: "#2563eb", displayName: "Modrý tým", detectionCurves: structuredClone(defaultConfig.defaultDetectionCurves) },
-    { id: "cerveny", color: "#dc2626", displayName: "Červený tým", detectionCurves: structuredClone(defaultConfig.defaultDetectionCurves) },
+    { id: "cervena", color: "#dc2626", displayName: "Červený tým", detectionCurves: structuredClone(defaultConfig.defaultDetectionCurves) },
+    { id: "zluta", color: "#eab308", displayName: "Žlutý tým", detectionCurves: structuredClone(defaultConfig.defaultDetectionCurves) },
+    { id: "modra", color: "#2563eb", displayName: "Modrý tým", detectionCurves: structuredClone(defaultConfig.defaultDetectionCurves) },
+    { id: "zelena", color: "#16a34a", displayName: "Zelený tým", detectionCurves: structuredClone(defaultConfig.defaultDetectionCurves) },
+    { id: "oranzova", color: "#ea580c", displayName: "Oranžový tým", detectionCurves: structuredClone(defaultConfig.defaultDetectionCurves) },
+    { id: "fialova", color: "#9333ea", displayName: "Fialový tým", detectionCurves: structuredClone(defaultConfig.defaultDetectionCurves) },
   ];
 }

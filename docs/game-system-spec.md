@@ -69,6 +69,8 @@ are text-only.
 The unauthenticated `/admin` interface is omniscient. It can:
 
 - create, configure, start, pause, resume, end, and reveal a match;
+- use one full-screen map for setup and live play, with game controls on the
+  collapsible left panel and generation settings on the collapsible right panel;
 - inspect the camp, bandits, every team, live units, reports, and event history;
 - use confirmed, logged emergency interventions;
 - curate maps and export printable maps;
@@ -157,7 +159,8 @@ added after real play data exists.
 Teams have private structures, units, routes, reports, and intelligence.
 Different teams may unknowingly place structures or units at the same road
 position. No collision, blocking, combat, sabotage, or shared information
-exists.
+exists. Each team has a private copy of the bandit traffic, so bait never
+changes another team's observations.
 
 All non-detection capabilities begin equal across teams. Team handicaps affect
 only the probability of detecting bandits.
@@ -270,6 +273,12 @@ system quotes and records cost but does not hold balances or collect payment.
   origin.
 - Camp discovery by the newly active outpost is immediate. The construction
   party itself performs no reconnaissance.
+- Instead of an outpost, the party may build a one-use bait with the same
+  deployment, construction-time, travel-time, and travel-cost rules.
+- When building completes, the bait becomes active. The earliest bandit copy
+  belonging to that team whose departure has not happened is forced to use one
+  deterministically selected active bait as its destination. Assignment
+  consumes that bait; the bandit returns to camp normally afterward.
 
 ### Transfer
 
@@ -283,17 +292,23 @@ The hidden camp is a locked point on the road graph. Bandits are unaware,
 non-hostile moving signals: they do not detect units, avoid outposts, attack,
 change behavior after sightings, or relocate the camp.
 
-A match has a configurable fixed pool of individual bandits. Initial departures
-are staggered. Each bandit repeatedly:
+A match has a configurable fixed pool of bandit templates. Every team receives
+its own private copy of each template. Without bait, corresponding copies use
+identical destinations, routes, and timing, keeping traffic equally difficult
+for every team. A logical bandit does not begin its next journey until every
+team copy has returned from the current one; its shared rest interval begins at
+the latest return time. Initial departures are staggered. Each bandit copy
+repeatedly:
 
 1. waits at camp for a randomized configured rest interval;
 2. chooses an eligible random destination within configured minimum and maximum
-   road distance;
+   road distance, unless an active bait forces the next departure to that bait;
 3. travels there along a weighted-random near-shortest route;
 4. pauses briefly;
 5. returns to camp, potentially by a different near-shortest route.
 
-One bandit is one group. Bandit count, initially-active share, effective speed,
+One bandit copy is one group. Bandit count is per team. The initially-active
+share, effective speed,
 destination range, route variation, endpoint pause, and camp rest range are
 match settings. The default pool contains twelve bandits. Half begin the match
 distributed through different progress points of their first journey; the rest
@@ -390,6 +405,13 @@ draft -> running <-> paused -> ended -> revealed
 ```
 
 There is one admin start action and no organizer readiness gate or countdown.
+That action atomically stores and locks the map currently previewed in the
+generator together with its movement-speed configuration; there is no separate
+map-acceptance step.
+Map generation itself is explicit rather than slider-driven. The last successful
+preview and its generator settings are stored with the match and restored when
+the admin interface is reopened; start and balance simulation reuse it without
+running the generator again.
 Only one match ticks at a time, but the installation stores multiple match
 archives.
 
@@ -474,7 +496,7 @@ It includes:
 1. A TypeScript/Node LAN server with one-second authoritative ticks.
 2. JSONL event append, snapshots, restart recovery, seeded randomness, pause,
    resume, and deterministic replay tests.
-3. One Czech admin screen and Czech organizer screens for two example teams.
+3. One Czech admin screen and Czech organizer screens for six color teams.
 4. Match creation from a preset, one-click start, pause/resume, manual end, and
    hidden final reveal data.
 5. Central bases, outposts, finite stationed units, recruitment, transfer,

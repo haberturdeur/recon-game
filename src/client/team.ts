@@ -11,68 +11,72 @@ let lastMapSignature = "";
 let submittingOrder = false;
 
 const teamStyles = String.raw`
-.team-app { min-width:0; }
-.team-app .team-header { padding:max(.75rem,env(safe-area-inset-top)) max(1rem,env(safe-area-inset-right)) .75rem max(1rem,env(safe-area-inset-left)); }
-.team-app .team-header-meta { display:flex; flex-wrap:wrap; gap:.5rem .75rem; align-items:center; justify-content:flex-end; }
-.team-app .team-main { width:100%; max-width:1440px; padding:clamp(.75rem,2vw,1.5rem); }
-.team-app .team-map-card,.team-app .team-order-card,.team-app .team-data-card { min-width:0; }
-.team-app .team-map-help { margin:.25rem 0 .8rem; line-height:1.45; }
-.team-app .team-map { min-width:0; overflow:hidden; border-radius:8px; }
-.team-app .team-map svg.map { display:block; height:clamp(430px,62vh,760px); min-height:0; }
-.team-app .team-orders { grid-template-columns:repeat(3,minmax(0,1fr)); }
-.team-app .team-order-card button { min-height:44px; }
-.team-app .team-order-card > button { margin-top:auto; }
-.team-app .team-order-card select,.team-app .team-order-card input { width:100%; min-height:44px; }
-.team-app .team-table-wrap { width:100%; overflow-x:auto; overscroll-behavior-inline:contain; }
-.team-app .team-table-wrap table { min-width:580px; }
-.team-app .report { overflow-wrap:anywhere; }
-.team-app button:focus-visible,.team-app select:focus-visible,.team-app input:focus-visible,.team-app a:focus-visible { outline:3px solid #d18c18; outline-offset:2px; }
-@media (max-width:980px) {
-  .team-app .team-orders { grid-template-columns:repeat(2,minmax(0,1fr)); }
-}
+.team-app,.team-shell { min-width:0; }
+.team-shell { position:fixed; inset:0; overflow:hidden; background:#f7f0dc; }
+.team-map { position:absolute; inset:0; }
+.team-map svg.map { display:block; width:100%; height:100%; min-height:0; border:0; border-radius:0; }
+.team-topbar { right:auto; max-width:calc(100vw - 5rem); }
+.team-topbar h1 { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.team-status-toggle { position:absolute; z-index:20; top:.75rem; right:.75rem; box-shadow:0 3px 14px #29251d55; }
+.team-sidebar .admin-panel-content { display:grid; gap:.75rem; }
+.team-sidebar .team-order-card { min-width:0; padding:.85rem 1rem 1rem; border:0; border-radius:0; background:transparent; box-shadow:none; }
+.team-sidebar .team-order-card button,.team-sidebar select,.team-sidebar input { width:100%; min-height:44px; }
+.team-sidebar .team-order-card .actions { display:grid; grid-template-columns:1fr; margin:0; }
+.team-sidebar .team-order-card p { line-height:1.45; overflow-wrap:anywhere; }
+.team-map-help { margin:0; line-height:1.45; }
+.team-table-wrap { width:100%; overflow-x:auto; overscroll-behavior-inline:contain; }
+.team-table-wrap table { min-width:460px; }
+.team-sidebar .report { margin:.6rem 0; overflow-wrap:anywhere; }
+.team-sidebar .report:first-child { margin-top:0; }
+.team-sidebar .report:last-child { margin-bottom:0; }
+.team-baits p { margin:.35rem 0; }
+.team-app button:focus-visible,.team-app select:focus-visible,.team-app input:focus-visible,.team-app summary:focus-visible,.team-app a:focus-visible { outline:3px solid #d18c18; outline-offset:2px; }
 @media (max-width:600px) {
-  .team-app .team-header { align-items:flex-start; flex-wrap:wrap; gap:.45rem .75rem; }
-  .team-app .team-header h1 { flex-basis:100%; font-size:1.05rem; }
-  .team-app .team-header-meta { width:100%; justify-content:space-between; }
-  .team-app .team-main { padding:.65rem max(.65rem,env(safe-area-inset-right)) calc(.9rem + env(safe-area-inset-bottom)) max(.65rem,env(safe-area-inset-left)); gap:.75rem; }
-  .team-app .team-orders { grid-template-columns:minmax(0,1fr); gap:.75rem; }
-  .team-app .team-map-card { padding:.7rem; }
-  .team-app .team-map-card h2 { font-size:1.1rem; }
-  .team-app .team-map svg.map { height:clamp(300px,52vh,500px); }
-  .team-app .team-order-card .actions { display:grid; grid-template-columns:1fr; }
-  .team-app .team-order-card .actions button,.team-app .report .actions button { width:100%; min-height:44px; }
-  .team-app .team-table-wrap { overflow:visible; }
-  .team-app .team-table-wrap table,.team-app .team-table-wrap tbody,.team-app .team-table-wrap tr,.team-app .team-table-wrap td { display:block; width:100%; min-width:0; }
-  .team-app .team-table-wrap thead { position:absolute; width:1px; height:1px; padding:0; margin:-1px; overflow:hidden; clip:rect(0,0,0,0); white-space:nowrap; border:0; }
-  .team-app .team-table-wrap tr { padding:.55rem 0; border-bottom:1px solid #d8cfb9; }
-  .team-app .team-table-wrap td { display:grid; grid-template-columns:minmax(6rem,38%) minmax(0,1fr); gap:.65rem; padding:.28rem 0; border:0; overflow-wrap:anywhere; }
-  .team-app .team-table-wrap td::before { content:attr(data-label); color:#6e624d; font-weight:650; }
+  .team-topbar { top:.4rem; left:.4rem; max-width:calc(100vw - 4.8rem); padding:.55rem; gap:.4rem; }
+  .team-topbar h1 { display:block; min-width:0; max-width:8rem; font-size:.95rem; }
+  .team-topbar .status { padding:.18rem .4rem; white-space:nowrap; }
+  .team-topbar #story-time { white-space:nowrap; font-size:.82rem; }
+  .team-status-toggle { top:.4rem; right:.4rem; }
+  .team-sidebar .admin-panel-content { padding:.7rem .8rem .85rem; }
+  .team-sidebar .report .actions { display:grid; grid-template-columns:1fr; }
+  .team-sidebar .report .actions button { width:100%; min-height:44px; }
+  .team-table-wrap { overflow:visible; }
+  .team-table-wrap table,.team-table-wrap tbody,.team-table-wrap tr,.team-table-wrap td { display:block; width:100%; min-width:0; }
+  .team-table-wrap thead { position:absolute; width:1px; height:1px; padding:0; margin:-1px; overflow:hidden; clip:rect(0,0,0,0); white-space:nowrap; border:0; }
+  .team-table-wrap tr { padding:.55rem 0; border-bottom:1px solid #d8cfb9; }
+  .team-table-wrap td { display:grid; grid-template-columns:minmax(6rem,38%) minmax(0,1fr); gap:.65rem; padding:.28rem 0; border:0; overflow-wrap:anywhere; }
+  .team-table-wrap td::before { content:attr(data-label); color:#6e624d; font-weight:650; }
 }
-@media (max-width:360px) {
-  .team-app .team-header-meta { align-items:flex-start; flex-direction:column; }
-  .team-app .team-map svg.map { height:280px; }
-}
-@media (prefers-reduced-motion:reduce) {
-  .team-app * { scroll-behavior:auto !important; }
+@media (max-width:420px) {
+  .team-topbar h1 { max-width:5.5rem; }
+  .team-topbar .status { display:none; }
 }
 `;
 
 document.head.insertAdjacentHTML("beforeend", `<style>${teamStyles}</style>`);
 app.className = "team-app";
 
-app.innerHTML = `<header class="team-header"><h1 id="team-name"></h1><div class="team-header-meta"><span id="phase" class="status"></span><strong id="story-time"></strong></div></header>
-<main class="team-main"><div id="error" class="error" role="alert" aria-live="polite"></div>
-<section class="card team-map-card"><h2>Mapa pro zadávání rozkazů</h2><p class="muted team-map-help">Klepnutím vyberte nejbližší bod cesty. Kolečkem nebo gestem mapu přibližte, tažením posuňte. Vybráno: <strong id="selected-node">nic</strong></p><div id="team-map" class="team-map"></div><small id="map-attribution" class="muted"></small></section>
-<div class="grid team-orders">
-<section class="card team-order-card"><h2>Průzkumník</h2><label>Jednotka<select id="scout-unit"></select></label><label>Doba na místě (minut)<input id="scout-stay" type="number" min="0" value="60"></label><button id="send-scout">Zobrazit a potvrdit rozkaz</button></section>
-<section class="card team-order-card"><h2>Patrola</h2><label>Jednotka<select id="patrol-unit"></select></label><p>Body: <span id="patrol-waypoints">žádné</span></p><div class="actions"><button class="secondary" id="add-waypoint">Přidat vybraný bod</button><button id="send-patrol">Zobrazit a potvrdit rozkaz</button></div></section>
-<section class="card team-order-card"><h2>Stavba hlásky</h2><label>Stavební četa<select id="builder-unit"></select></label><button id="send-builder">Zobrazit a potvrdit rozkaz</button></section>
-<section class="card team-order-card"><h2>Přesun jednotky</h2><label>Jednotka<select id="transfer-unit"></select></label><label>Cílová základna<select id="transfer-station"></select></label><button id="send-transfer">Zobrazit a potvrdit rozkaz</button></section>
-<section class="card team-order-card"><h2>Nábor</h2><label>Typ<select id="recruit-type"><option value="scout">Průzkumník</option><option value="patrol">Patrola</option><option value="builder">Stavební četa</option></select></label><label>Úroveň<select id="recruit-tier"><option value="basic">Základní</option><option value="advanced">Pokročilá</option></select></label><button id="recruit">Zahájit nábor</button></section>
-</div>
-<section class="card team-data-card"><h2>Jednotky</h2><div class="team-table-wrap"><table><thead><tr><th>Jednotka</th><th>Typ</th><th>Stav</th><th>Stanoviště</th></tr></thead><tbody id="units"></tbody></table></div></section>
-<section class="card team-data-card"><h2>Hlášení</h2><div id="reports"></div></section>
-</main>`;
+app.innerHTML = `<div class="team-shell">
+<div id="team-map" class="team-map"></div>
+<header class="admin-topbar team-topbar"><button id="toggle-order-panels" class="panel-toggle secondary" aria-controls="team-order-sidebar" aria-expanded="true" title="Skrýt nebo zobrazit rozkazy">☰</button><h1 id="team-name"></h1><span id="phase" class="status"></span><strong id="story-time"></strong></header>
+<button id="toggle-status-panels" class="panel-toggle secondary team-status-toggle" aria-controls="team-status-sidebar" aria-expanded="true" title="Skrýt nebo zobrazit stav týmu">▤</button>
+<div id="error" class="error admin-error" role="alert" aria-live="polite"></div>
+<aside id="team-order-sidebar" class="admin-sidebar admin-play-sidebar team-sidebar" aria-label="Rozkazy týmu">
+<details class="admin-panel" open><summary>Cíl rozkazu — <strong id="selected-node">nic</strong></summary><div class="admin-panel-content"><p class="muted team-map-help">Klepnutím vyberte nejbližší bod cesty. Kolečkem nebo gestem mapu přibližte, tažením posuňte.</p></div></details>
+<details class="admin-panel" open><summary>Průzkumník</summary><div class="admin-panel-content team-order-card"><label>Jednotka<select id="scout-unit"></select></label><label>Doba na místě (minut)<input id="scout-stay" type="number" min="0" value="60"></label><button id="send-scout">Zobrazit a potvrdit rozkaz</button></div></details>
+<details class="admin-panel"><summary>Patrola</summary><div class="admin-panel-content team-order-card"><label>Jednotka<select id="patrol-unit"></select></label><p>Body: <span id="patrol-waypoints">žádné</span></p><div class="actions"><button class="secondary" id="add-waypoint">Přidat vybraný bod</button><button id="send-patrol">Zobrazit a potvrdit rozkaz</button></div></div></details>
+<details class="admin-panel"><summary>Stavba hlásky</summary><div class="admin-panel-content team-order-card"><label>Stavební četa<select id="builder-unit"></select></label><button id="send-builder">Zobrazit a potvrdit rozkaz</button></div></details>
+<details class="admin-panel"><summary>Stavba návnady</summary><div class="admin-panel-content team-order-card"><p class="muted">Aktivní návnada přesměruje nejbližšího dosud nevypraveného banditu a poté se spotřebuje.</p><label>Stavební četa<select id="bait-builder-unit"></select></label><button id="send-bait">Zobrazit a potvrdit rozkaz</button></div></details>
+<details class="admin-panel"><summary>Přesun jednotky</summary><div class="admin-panel-content team-order-card"><label>Jednotka<select id="transfer-unit"></select></label><label>Cílová základna<select id="transfer-station"></select></label><button id="send-transfer">Zobrazit a potvrdit rozkaz</button></div></details>
+<details class="admin-panel"><summary>Nábor</summary><div class="admin-panel-content team-order-card"><label>Typ<select id="recruit-type"><option value="scout">Průzkumník</option><option value="patrol">Patrola</option><option value="builder">Stavební četa</option></select></label><label>Úroveň<select id="recruit-tier"><option value="basic">Základní</option><option value="advanced">Pokročilá</option></select></label><button id="recruit">Zahájit nábor</button></div></details>
+</aside>
+<aside id="team-status-sidebar" class="admin-sidebar admin-setup-sidebar team-sidebar" aria-label="Stav týmu a hlášení">
+<details class="admin-panel" open><summary>Hlášení</summary><div class="admin-panel-content"><div id="reports"></div></div></details>
+<details class="admin-panel" open><summary>Jednotky</summary><div class="admin-panel-content"><div class="team-table-wrap"><table><thead><tr><th>Jednotka</th><th>Typ</th><th>Stav</th><th>Stanoviště</th></tr></thead><tbody id="units"></tbody></table></div></div></details>
+<details class="admin-panel"><summary>Návnady</summary><div class="admin-panel-content"><div id="baits" class="team-baits"></div></div></details>
+</aside>
+<small id="map-attribution" class="muted admin-attribution"></small>
+</div>`;
 
 function showError(message: string) { document.querySelector<HTMLDivElement>("#error")!.textContent = message; }
 
@@ -121,9 +125,9 @@ function patch(payload: TeamPayload) {
   document.querySelector("#patrol-waypoints")!.textContent = patrolWaypoints.join(" → ") || "žádné";
 
   const activeRoutes = state.missions.filter(mission=>mission.status==="active").map(mission=>mission.routeNodeIds);
-  const mapSignature = JSON.stringify({stations:state.stations.map(station=>[station.id,station.nodeId]),routes:activeRoutes,selectedNode});
+  const mapSignature = JSON.stringify({stations:state.stations.map(station=>[station.id,station.nodeId]),baits:state.baits.map(bait=>[bait.id,bait.nodeId,bait.status]),routes:activeRoutes,selectedNode});
   if (mapSignature !== lastMapSignature) {
-    document.querySelector<HTMLDivElement>("#team-map")!.innerHTML = mapSvg({map:state.map,stations:state.stations,routes:activeRoutes,selectedNode});
+    document.querySelector<HTMLDivElement>("#team-map")!.innerHTML = mapSvg({map:state.map,stations:state.stations,baits:state.baits,routes:activeRoutes,selectedNode});
     lastMapSignature = mapSignature;
     enableMapNavigation(document.querySelector<HTMLDivElement>("#team-map")!, { pinchZoom:true });
   }
@@ -134,20 +138,23 @@ function patch(payload: TeamPayload) {
   syncOptions("scout-unit",unitOptions("scout"));
   syncOptions("patrol-unit",unitOptions("patrol"));
   syncOptions("builder-unit",unitOptions("builder"));
+  syncOptions("bait-builder-unit",unitOptions("builder"));
   syncOptions("transfer-unit",unitOptions());
   syncOptions("transfer-station",state.stations.map(station=>({value:station.id,label:station.id})));
 
   const ordersEnabled = state.phase === "running" && !submittingOrder;
   const phaseHint = state.phase !== "running" ? "Rozkazy lze zadávat pouze během spuštěné hry." : submittingOrder ? "Zpracovává se předchozí rozkaz." : "";
-  document.querySelectorAll<HTMLButtonElement>("#send-scout,#send-patrol,#send-builder,#send-transfer,#recruit").forEach(button=>button.title=phaseHint);
+  document.querySelectorAll<HTMLButtonElement>("#send-scout,#send-patrol,#send-builder,#send-bait,#send-transfer,#recruit").forEach(button=>button.title=phaseHint);
   document.querySelector<HTMLButtonElement>("#send-scout")!.disabled = !ordersEnabled || !selectedNode || available.every(unit=>unit.type!=="scout");
   document.querySelector<HTMLButtonElement>("#add-waypoint")!.disabled = submittingOrder || !selectedNode;
   document.querySelector<HTMLButtonElement>("#send-patrol")!.disabled = !ordersEnabled || patrolWaypoints.length===0 || available.every(unit=>unit.type!=="patrol");
   document.querySelector<HTMLButtonElement>("#send-builder")!.disabled = !ordersEnabled || !selectedNode || available.every(unit=>unit.type!=="builder");
+  document.querySelector<HTMLButtonElement>("#send-bait")!.disabled = !ordersEnabled || !selectedNode || available.every(unit=>unit.type!=="builder");
   document.querySelector<HTMLButtonElement>("#send-transfer")!.disabled = !ordersEnabled || available.length===0 || state.stations.length===0;
   document.querySelector<HTMLButtonElement>("#recruit")!.disabled = !ordersEnabled;
 
   const unitsHtml = state.units.map(unit=>`<tr><td data-label="Jednotka">${unit.id}</td><td data-label="Typ">${unitTypeCs(unit.type)}</td><td data-label="Stav">${unitStatusCs(unit.status)}</td><td data-label="Stanoviště">${unit.stationId}</td></tr>`).join("");
+  document.querySelector("#baits")!.innerHTML=state.baits.length?state.baits.map(bait=>`<p><strong>${bait.status==="active"?"Aktivní":"Spotřebovaná"}</strong> · ${bait.nodeId}</p>`).join(""):`<p class="muted">Žádné návnady.</p>`;
   const unitsBody = document.querySelector<HTMLTableSectionElement>("#units")!;
   if (unitsBody.innerHTML !== unitsHtml) unitsBody.innerHTML = unitsHtml;
   const reportsHtml = state.reports.slice().reverse().map(report=>`<article class="report ${report.status}"><h3>${report.titleCs}</h3><p>${report.bodyCs}</p><div class="actions">${report.status==="new"?`<button data-report-read="${report.id}">Přečteno organizátorem</button>`:""}${report.status!=="delivered"?`<button data-report-delivered="${report.id}">Slovně předáno týmu</button>`:`<span class="status">Předáno</span>`}</div></article>`).join("") || `<p class="muted">Žádná hlášení.</p>`;
@@ -184,8 +191,30 @@ document.querySelector("#add-waypoint")!.addEventListener("click",()=>{if(select
 document.querySelector("#send-scout")!.addEventListener("click",()=>void quoteAndOrder({action:"scout",unitId:(document.querySelector<HTMLSelectElement>("#scout-unit")!).value,destinationNodeId:selectedNode,stayMinutes:Number((document.querySelector<HTMLInputElement>("#scout-stay")!).value)}));
 document.querySelector("#send-patrol")!.addEventListener("click",()=>void quoteAndOrder({action:"patrol",unitId:(document.querySelector<HTMLSelectElement>("#patrol-unit")!).value,waypointNodeIds:[...patrolWaypoints]}));
 document.querySelector("#send-builder")!.addEventListener("click",()=>void quoteAndOrder({action:"construction",unitId:(document.querySelector<HTMLSelectElement>("#builder-unit")!).value,targetNodeId:selectedNode}));
+document.querySelector("#send-bait")!.addEventListener("click",()=>void quoteAndOrder({action:"bait",unitId:(document.querySelector<HTMLSelectElement>("#bait-builder-unit")!).value,targetNodeId:selectedNode}));
 document.querySelector("#send-transfer")!.addEventListener("click",()=>void quoteAndOrder({action:"transfer",unitId:(document.querySelector<HTMLSelectElement>("#transfer-unit")!).value,destinationStationId:(document.querySelector<HTMLSelectElement>("#transfer-station")!).value}));
 document.querySelector("#recruit")!.addEventListener("click",()=>void order({action:"recruit",type:(document.querySelector<HTMLSelectElement>("#recruit-type")!).value,tierId:(document.querySelector<HTMLSelectElement>("#recruit-tier")!).value}));
+
+function toggleTeamSidebar(button:HTMLButtonElement,sidebar:HTMLElement,otherButton:HTMLButtonElement,otherSidebar:HTMLElement) {
+  sidebar.hidden=!sidebar.hidden;
+  button.setAttribute("aria-expanded",String(!sidebar.hidden));
+  if (!sidebar.hidden&&matchMedia("(max-width: 600px)").matches) {
+    otherSidebar.hidden=true;
+    otherButton.setAttribute("aria-expanded","false");
+  }
+}
+const orderToggle=document.querySelector<HTMLButtonElement>("#toggle-order-panels")!;
+const statusToggle=document.querySelector<HTMLButtonElement>("#toggle-status-panels")!;
+const orderSidebar=document.querySelector<HTMLElement>("#team-order-sidebar")!;
+const statusSidebar=document.querySelector<HTMLElement>("#team-status-sidebar")!;
+orderToggle.addEventListener("click",()=>toggleTeamSidebar(orderToggle,orderSidebar,statusToggle,statusSidebar));
+statusToggle.addEventListener("click",()=>toggleTeamSidebar(statusToggle,statusSidebar,orderToggle,orderSidebar));
+if (matchMedia("(max-width: 600px)").matches) {
+  orderSidebar.hidden=true;
+  statusSidebar.hidden=true;
+  orderToggle.setAttribute("aria-expanded","false");
+  statusToggle.setAttribute("aria-expanded","false");
+}
 
 async function refresh() {
   try { patch(await api<TeamPayload>(`/api/team/${teamId}/state`)); }

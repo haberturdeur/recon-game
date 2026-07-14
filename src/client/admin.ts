@@ -1,4 +1,4 @@
-import { adminOverlaySvg, api, detectionCurveSvg, enableMapNavigation, mapAttributionHtml, mapSvg, missionTypeCs, phaseCs, routesSvg, stationsSvg, storyTime, type AdminPayload } from "./shared.js";
+import { adminOverlaySvg, api, baitsSvg, detectionCurveSvg, enableMapNavigation, mapAttributionHtml, mapSvg, missionTypeCs, phaseCs, routesSvg, stationsSvg, storyTime, type AdminPayload } from "./shared.js";
 import { createRequestId } from "./request-id.js";
 import { baseRoundTripKm, defaultMovementSpeedsForMap, defaultRoundTripRealMinutes } from "../domain/map-config.js";
 import type { Point, RoadMap, SourceType, Station } from "../domain/types.js";
@@ -7,7 +7,6 @@ const app = document.querySelector<HTMLDivElement>("#app")!;
 let last: AdminPayload | undefined;
 let renderedMapId = "";
 let previewSequence=0;
-let previewTimer:number|undefined;
 let previewReady=false;
 let generatorInitialized=false;
 let previewMap:RoadMap|undefined;
@@ -16,18 +15,29 @@ let speedControlsInitialized=false;
 
 const range=(label:string,key:string,minimum:number,maximum:number,step:number,value:number,unit="",scale=1)=>`<label>${label}<span class="range-control"><input data-map-option="${key}" data-output-unit="${unit}" data-output-scale="${scale}" type="range" min="${minimum}" max="${maximum}" step="${step}" value="${value}"><output data-map-output="${key}">${value*scale}${unit}</output></span></label>`;
 
-app.innerHTML = `<header><h1>Správa průzkumné hry</h1><span id="phase" class="status"></span><strong id="story-time"></strong></header>
-<main><div id="error" class="error"></div>
-<section class="card"><div class="actions">
+app.innerHTML = `<div class="admin-shell">
+<div id="admin-map" class="admin-map"></div>
+<header class="admin-topbar"><button id="toggle-play-panels" class="panel-toggle secondary" aria-controls="admin-play-sidebar" aria-expanded="true" title="Skrýt nebo zobrazit ovládání hry">☰</button><h1>Správa průzkumné hry</h1><span id="phase" class="status"></span><strong id="story-time"></strong></header>
+<button id="toggle-setup-panels" class="panel-toggle secondary admin-setup-toggle" aria-controls="admin-setup-sidebar" aria-expanded="true" title="Skrýt nebo zobrazit nastavení mapy">⚙</button>
+<div id="error" class="error admin-error"></div>
+<aside id="admin-play-sidebar" class="admin-sidebar admin-play-sidebar" aria-label="Ovládání a stav hry">
+<details class="admin-panel" id="game-controls" open><summary>Ovládání hry</summary><div class="admin-panel-content"><div class="actions">
   <button data-action="start">Spustit hru</button>
   <button data-action="pause">Pozastavit</button>
   <button data-action="resume">Pokračovat</button>
   <button class="danger" data-action="end">Ukončit</button>
   <button data-action="reveal">Odhalit výsledky</button>
   <label>Rychlost simulace<select id="tps">${[0.25,0.5,1,2,5,10,20,50].map(value=>`<option value="${value}">${value} TPS</option>`).join("")}</select></label>
-</div></section>
-<section class="card" id="map-workshop"><h2>Generátor mapy</h2>
-  <p class="muted">Posuvníky průběžně vytvářejí nový náhled. Do hry se mapa dostane až tlačítkem „Použít tuto mapu“.</p>
+</div></div></details>
+<details class="admin-panel" id="status-panel" open><summary>Stav hry — <span id="map-name"></span></summary><div class="admin-panel-content">
+  <h3>Týmy</h3><div id="teams"></div>
+  <h3>Pořadí objevů</h3><div id="standings"></div>
+  <h3>Aktivní výpravy</h3><div class="table-scroll"><table><thead><tr><th>Tým</th><th>Typ</th><th>Návrat</th><th>Cena</th></tr></thead><tbody id="missions"></tbody></table></div>
+</div></details>
+</aside>
+<aside id="admin-setup-sidebar" class="admin-sidebar admin-setup-sidebar" aria-label="Nastavení mapy a simulace">
+<details class="admin-panel" id="map-workshop" open><summary>Generátor mapy</summary><div class="admin-panel-content">
+  <p class="muted">Posuvníky připraví parametry; mapu změní až tlačítko „Vygenerovat mapu“. Poslední úspěšná mapa se uloží a spuštění hry ji uzamkne.</p>
   <div class="seed-row"><label>Semínko mapy<input id="generator-seed" value="organic-demo" maxlength="80"></label><button class="secondary" id="new-seed">Jiná varianta</button></div>
   <div class="map-generator-grid">
     ${range("Šířka krajiny","widthKm",80,1000,20,400," km")}
@@ -38,7 +48,7 @@ app.innerHTML = `<header><h1>Správa průzkumné hry</h1><span id="phase" class=
     ${range("Třetí cesta u dvoucestných míst","thirdConnectionRatio",0,1,.05,.35," %",100)}
   </div>
   <details><summary>Terén a podoba cest</summary><div class="map-generator-grid">
-    ${range("Jemnost tras","gridSize",31,101,2,101)}
+    ${range("Jemnost tras","gridSize",31,301,2,301)}
     ${range("Jezera","lakeCount",0,8,1,3)}
     ${range("Hory","mountainCount",0,12,1,5)}
     ${range("Lesy","forestCount",0,24,1,11)}
@@ -51,10 +61,9 @@ app.innerHTML = `<header><h1>Správa průzkumné hry</h1><span id="phase" class=
     <span id="detection-summary" class="muted"></span>
   </div>
   <p class="muted compact">Přesuňte kurzor nad mapu nebo klepněte na místo. Průhlednost kruhu odpovídá pravděpodobnosti spatření za hodinu.</p>
-  <div class="actions"><button id="apply-generated-map" disabled>Použít tuto mapu</button><span id="generator-status" class="muted"></span></div>
-  <div id="generated-map-preview" class="map-preview"></div>
-</section>
-<section class="card" id="movement-workshop"><h2>Rychlosti pohybu</h2>
+  <div class="actions"><button id="generate-map">Vygenerovat mapu</button><span id="generator-status" class="muted"></span></div>
+</div></details>
+<details class="admin-panel" id="movement-workshop"><summary>Rychlosti pohybu</summary><div class="admin-panel-content">
   <p class="muted">Výchozí rychlosti se počítají z mapy tak, aby při 1 TPS trvala cesta ze středové základny k nejvzdálenějšímu bodu a zpět přibližně 3,5 min průzkumníkovi, 4 min patrole, 5 min stavební četě a 6 min banditům.</p>
   <div class="speed-control-grid">
     <label>Průzkumník<input data-speed="scout" type="number" min="1" max="5000" step="0.1" value="1"> km / herní hodinu</label>
@@ -64,9 +73,10 @@ app.innerHTML = `<header><h1>Správa průzkumné hry</h1><span id="phase" class=
   </div>
   <div id="speed-estimates"></div>
   <p class="muted compact">Odhad zahrnuje cestu tam i zpět. Čekání na místě a patrola přes více bodů mohou trvat déle.</p>
-  <div class="actions"><button id="default-speeds" class="secondary">Obnovit výchozí pro mapu</button><button id="save-speeds">Uložit rychlosti</button><span id="speed-status" class="muted"></span></div>
-</section>
-<section class="card" id="simulation-workshop"><h2>Simulace hráčů</h2>
+  <p class="muted compact">Spuštění hry uzamkne i zde nastavené rychlosti.</p>
+  <div class="actions"><button id="default-speeds" class="secondary">Obnovit výchozí pro mapu</button><span id="speed-status" class="muted"></span></div>
+</div></details>
+<details class="admin-panel admin-panel-wide" id="simulation-workshop"><summary>Simulace hráčů</summary><div class="admin-panel-content">
   <p class="muted">Porovná dolní mez, náhodné rozkazy, systematické pokrytí a strategii, která vyhodnocuje doručená hlášení o pohybu banditů. Všechny strategie řeší stejné náhodně umístěné tábory na právě zobrazené mapě.</p>
   <div class="simulation-controls">
     <label>Parametry týmu<select id="simulation-team"></select></label>
@@ -77,23 +87,32 @@ app.innerHTML = `<header><h1>Správa průzkumné hry</h1><span id="phase" class=
   <p class="muted compact">Tým začíná bez mincí, průběžně je získává zvolenou rychlostí a každou výpravu platí podle jejího skutečného <code>travel_cost</code>. Sazby oddělte čárkou; navíc se vždy spustí kontrolní varianta s neomezenými mincemi. Každých 10 reálných minut může strategie bezplatně koupit jednotku; současná pokrývací strategie volí dalšího průzkumníka.</p>
   <div class="actions"><button id="run-simulation" disabled>Spustit simulaci</button><span id="simulation-status" class="muted"></span></div>
   <div id="simulation-results"></div>
-</section>
-<section class="card"><h2>Vševědoucí mapa — <span id="map-name"></span></h2><div id="admin-map"></div><small id="map-attribution" class="muted"></small></section>
-<div class="grid"><section class="card"><h2>Týmy</h2><div id="teams"></div></section>
-<section class="card"><h2>Pořadí objevů</h2><div id="standings"></div></section></div>
-<section class="card"><h2>Aktivní výpravy</h2><table><thead><tr><th>Tým</th><th>Typ</th><th>Návrat</th><th>Cena</th></tr></thead><tbody id="missions"></tbody></table></section>
-</main>`;
+</div></details>
+</aside>
+<small id="map-attribution" class="muted admin-attribution"></small>
+</div>`;
 
 function showError(message: string) {
   document.querySelector<HTMLDivElement>("#error")!.textContent = message;
 }
 
 async function action(name: string) {
+  if (name==="start"&&!previewReady) return;
   try {
     showError("");
-    await api("/api/admin/action", { method:"POST", headers:{"content-type":"application/json"}, body:JSON.stringify({action:name,requestId:createRequestId()}) });
+    const data=name==="start"?{mapPreviewId:previewMap!.id,...movementSpeeds(),action:name,requestId:createRequestId()}:{action:name,requestId:createRequestId()};
+    if (name==="start") {
+      previewSequence++;
+      document.querySelector("#generator-status")!.textContent="Uzamykám mapu a spouštím hru…";
+      document.querySelector<HTMLButtonElement>("[data-action=start]")!.disabled=true;
+    }
+    await api("/api/admin/action", { method:"POST", headers:{"content-type":"application/json"}, body:JSON.stringify(data) });
+    if (name==="start") { previewReady=false; previewMap=undefined; renderedMapId=""; }
     await refresh();
-  } catch (caught) { showError((caught as Error).message); }
+  } catch (caught) {
+    showError((caught as Error).message);
+    if (name==="start"&&last?.state.phase==="draft") document.querySelector<HTMLButtonElement>("[data-action=start]")!.disabled=!previewReady;
+  }
 }
 
 async function setTps(value: number) {
@@ -105,8 +124,8 @@ async function setTps(value: number) {
 }
 
 type GenerationSettings={seed:string;widthKm:number;heightKm:number;gridSize:number;poiCount:number;centerDensityBias:number;thirdConnectionRatio:number;loopRatio:number;lakeCount:number;mountainCount:number;forestCount:number;roadReuse:number;forestCost:number};
-type PreviewPayload={map:RoadMap;stats:{pois:number;nodes:number;roads:number;playable:boolean}};
-type SimulationSummary={policy:"oracle"|"random"|"coverage"|"intelligence";solved:number;trials:number;solveRate:number;medianRealMinutes:number|null;p90RealMinutes:number|null;fastestRealMinutes:number|null;slowestRealMinutes:number|null;averageUnitsBought:number;averageMissions:number;coinIncomePerRealMinute:number|null;averageCoinsSpent:number;averageCoinsRemaining:number|null;averageBanditReportsUsed:number};
+type PreviewPayload={settings?:GenerationSettings;map:RoadMap;stats:{pois:number;nodes:number;roads:number;playable:boolean}};
+type SimulationSummary={policy:"oracle"|"random"|"coverage"|"intelligence";solved:number;trials:number;solveRate:number;medianRealMinutes:number|null;p90RealMinutes:number|null;fastestRealMinutes:number|null;slowestRealMinutes:number|null;averageUnitsBought:number;averageMissions:number;coinIncomePerRealMinute:number|null;averageCoinsSpent:number;averageCoinsRemaining:number|null;averageBanditReportsUsed:number;averageBaitsBuilt:number};
 type SimulationPayload={result:{campCandidates:number;trials:number;maxRealMinutes:number;purchaseIntervalRealMinutes:number;coinIncomeRates:number[];unlimitedMoneyRun:true;summaries:SimulationSummary[]}};
 
 function generationSettings():GenerationSettings {
@@ -119,6 +138,16 @@ function updateRangeLabels() {
     const scale=Number(input.dataset.outputScale??1); const unit=input.dataset.outputUnit??"";
     document.querySelector<HTMLOutputElement>(`[data-map-output=${input.dataset.mapOption}]`)!.value=`${Number(input.value)*scale}${unit}`;
   });
+}
+
+function applyGenerationSettings(settings:GenerationSettings) {
+  document.querySelector<HTMLInputElement>("#generator-seed")!.value=settings.seed;
+  for (const [key,value] of Object.entries(settings)) {
+    if (key==="seed") continue;
+    const input=document.querySelector<HTMLInputElement>(`[data-map-option=${key}]`);
+    if (input) input.value=String(value);
+  }
+  updateRangeLabels();
 }
 
 function movementSpeeds() {
@@ -158,14 +187,6 @@ function applyDefaultMovementSpeeds(map=previewMap??last?.state.map) {
   renderSpeedEstimates();
 }
 
-async function saveMovementSpeeds() {
-  try {
-    showError(""); document.querySelector("#speed-status")!.textContent="Ukládám…";
-    await api("/api/admin/config/speeds",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({...movementSpeeds(),requestId:createRequestId()})});
-    document.querySelector("#speed-status")!.textContent="Rychlosti jsou uložené pro tuto hru."; await refresh();
-  } catch (caught) { showError((caught as Error).message); }
-}
-
 function simulationTime(value:number|null) {
   if (value===null) return "—";
   return value<10?`${value.toFixed(1)} min`:`${Math.round(value)} min`;
@@ -200,6 +221,7 @@ function renderSimulationResults(payload:SimulationPayload) {
     `Průměrné nákupy: ${summary.averageUnitsBought.toFixed(1)}`,
     `Průměrné výpravy: ${summary.averageMissions.toFixed(1)}`,
     `Využitá hlášení o banditech: ${summary.averageBanditReportsUsed.toFixed(1)}`,
+    `Postavené návnady: ${summary.averageBaitsBuilt.toFixed(1)}`,
   ].join("\n");
   const rows=(Object.keys(labels) as Array<keyof typeof labels>).map(policy=>{
     const cells=scenarios.map(rate=>{
@@ -221,7 +243,7 @@ async function runPlayerSimulation() {
     showError(""); button.disabled=true; status.textContent="Simuluji rozhodování a pohyb jednotek…";
     document.querySelector("#simulation-results")!.innerHTML="";
     const payload=await api<SimulationPayload>("/api/admin/simulation/run",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({
-      ...generationSettings(),...movementSpeeds(),ticksPerSecond:last.ticksPerSecond,
+      mapPreviewId:previewMap!.id,...movementSpeeds(),ticksPerSecond:last.ticksPerSecond,
       teamId:document.querySelector<HTMLSelectElement>("#simulation-team")!.value,
       trials:Number(document.querySelector<HTMLInputElement>("#simulation-trials")!.value),
       maxRealMinutes:Number(document.querySelector<HTMLInputElement>("#simulation-duration")!.value),
@@ -255,7 +277,7 @@ function renderDetectionPreview() {
   const source=document.querySelector<HTMLSelectElement>("#detection-source")!.value as SourceType;
   const team=last.state.teams.find(candidate=>candidate.id===teamId); if (!team) return;
   const curve=team.detectionCurves[source]??[];
-  const layer=document.querySelector<SVGGElement>("#generated-map-preview [data-map-layer=detection]"); if (!layer) return;
+  const layer=document.querySelector<SVGGElement>("#admin-map [data-map-layer=detection]"); if (!layer) return;
   const renderKey=JSON.stringify([previewMap.id,team.id,source,curve,detectionCursor]);
   if (layer.dataset.detectionKey!==renderKey) {
     layer.innerHTML=detectionCursor?detectionCurveSvg(detectionCursor,curve,team.color,`${team.id}-${source}`):"";
@@ -278,52 +300,70 @@ function enableDetectionCursor(container:HTMLDivElement) {
   svg.addEventListener("pointerleave",event=>{if(event.pointerType==="mouse"){detectionCursor=undefined;renderDetectionPreview();}});
 }
 
-function schedulePreview() {
-  previewReady=false;
-  document.querySelector<HTMLButtonElement>("#apply-generated-map")!.disabled=true;
-  document.querySelector<HTMLButtonElement>("#run-simulation")!.disabled=true;
-  document.querySelector("#generator-status")!.textContent="Čekám na dokončení nastavení…";
-  if (previewTimer!==undefined) window.clearTimeout(previewTimer);
-  previewTimer=window.setTimeout(()=>void generatePreview(),400);
+function renderPreview(payload:PreviewPayload) {
+  previewMap=payload.map;
+  applyDefaultMovementSpeeds(payload.map);
+  detectionCursor=undefined;
+  const station:Station={id:"preview-base",teamId:"preview",kind:"base",nodeId:payload.map.defaultBaseNodeId,activeAtMinute:0};
+  const container=document.querySelector<HTMLDivElement>("#admin-map")!;
+  container.innerHTML=mapSvg({map:payload.map,stations:[station]});
+  renderedMapId=`preview:${payload.map.id}`;
+  enableMapNavigation(container);
+  enableDetectionCursor(container);
+  renderDetectionPreview();
+  renderSpeedEstimates();
+  document.querySelector("#generator-status")!.textContent=`${payload.stats.pois} významných míst · ${payload.stats.nodes} bodů pro umístění · ${payload.stats.roads} cest${payload.stats.playable?"":" · pouze náhled, mapa není hratelná"}`;
+  previewReady=payload.stats.playable;
+  document.querySelector<HTMLButtonElement>("[data-action=start]")!.disabled=!payload.stats.playable;
+  document.querySelector<HTMLButtonElement>("#run-simulation")!.disabled=!payload.stats.playable;
+  document.querySelector<HTMLElement>("#map-attribution")!.innerHTML=mapAttributionHtml(payload.map);
+}
+
+function markGenerationSettingsChanged() {
+  const status=document.querySelector("#generator-status")!;
+  status.textContent=previewMap?"Nastavení je změněné. Zobrazená uložená mapa zůstává beze změny, dokud ji znovu nevygenerujete.":"Nastavte parametry a stiskněte „Vygenerovat mapu“.";
+}
+
+async function loadStoredPreview() {
+  try {
+    const payload=await api<{preview?:PreviewPayload}>("/api/admin/map/preview");
+    if (payload.preview) {
+      if (payload.preview.settings) applyGenerationSettings(payload.preview.settings);
+      renderPreview(payload.preview);
+      document.querySelector("#generator-status")!.textContent+=` · načteno z uloženého náhledu`;
+      return;
+    }
+    if (last) {
+      const container=document.querySelector<HTMLDivElement>("#admin-map")!;
+      container.innerHTML=mapSvg({map:last.state.map,stations:last.state.stations});
+      renderedMapId=`draft:${last.state.map.id}`; enableMapNavigation(container);
+    }
+    markGenerationSettingsChanged();
+  } catch (caught) { showError((caught as Error).message); }
 }
 
 async function generatePreview() {
   const sequence=++previewSequence;
   const status=document.querySelector("#generator-status")!;
+  const button=document.querySelector<HTMLButtonElement>("#generate-map")!;
+  const previousReady=previewReady;
   try {
-    status.textContent="Vytvářím krajinu…";
+    button.disabled=true; previewReady=false;
+    document.querySelector<HTMLButtonElement>("[data-action=start]")!.disabled=true;
+    document.querySelector<HTMLButtonElement>("#run-simulation")!.disabled=true;
+    status.textContent="Vytvářím a ukládám krajinu…";
     const payload=await api<PreviewPayload>("/api/admin/map/preview",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(generationSettings())});
     if (sequence!==previewSequence) return;
-    previewMap=payload.map;
-    applyDefaultMovementSpeeds(payload.map);
-    detectionCursor=undefined;
-    const station:Station={id:"preview-base",teamId:"preview",kind:"base",nodeId:payload.map.defaultBaseNodeId,activeAtMinute:0};
-    const container=document.querySelector<HTMLDivElement>("#generated-map-preview")!;
-    container.innerHTML=mapSvg({map:payload.map,stations:[station]});
-    enableMapNavigation(container);
-    enableDetectionCursor(container);
-    renderDetectionPreview();
-    renderSpeedEstimates();
-    status.textContent=`${payload.stats.pois} významných míst · ${payload.stats.nodes} bodů pro umístění · ${payload.stats.roads} cest${payload.stats.playable?"":" · pouze náhled, mapa není hratelná"}`;
-    previewReady=payload.stats.playable;
-    document.querySelector<HTMLButtonElement>("#apply-generated-map")!.disabled=!payload.stats.playable;
-    document.querySelector<HTMLButtonElement>("#run-simulation")!.disabled=!payload.stats.playable;
+    renderPreview(payload);
   } catch (caught) {
     if (sequence!==previewSequence) return;
     status.textContent=(caught as Error).message;
+    previewReady=previousReady;
+    document.querySelector<HTMLButtonElement>("[data-action=start]")!.disabled=!previousReady;
+    document.querySelector<HTMLButtonElement>("#run-simulation")!.disabled=!previousReady;
+  } finally {
+    if (sequence===previewSequence) button.disabled=false;
   }
-}
-
-async function applyGeneratedMap() {
-  if (!previewReady) return;
-  try {
-    showError("");
-    const button=document.querySelector<HTMLButtonElement>("#apply-generated-map")!; button.disabled=true;
-    document.querySelector("#generator-status")!.textContent="Ukládám mapu do hry…";
-    await api("/api/admin/map/apply",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({...generationSettings(),requestId:createRequestId()})});
-    document.querySelector("#generator-status")!.textContent="Mapa je připravena pro tuto hru.";
-    await refresh();
-  } catch (caught) { showError((caught as Error).message); document.querySelector<HTMLButtonElement>("#apply-generated-map")!.disabled=false; }
 }
 
 function patch(payload: AdminPayload) {
@@ -342,10 +382,12 @@ function patch(payload: AdminPayload) {
   document.querySelector<HTMLElement>("#map-workshop")!.hidden=state.phase!=="draft";
   document.querySelector<HTMLElement>("#movement-workshop")!.hidden=state.phase!=="draft";
   document.querySelector<HTMLElement>("#simulation-workshop")!.hidden=state.phase!=="draft";
-  if (state.phase==="draft"&&!generatorInitialized) { generatorInitialized=true; schedulePreview(); }
+  document.querySelector<HTMLButtonElement>("#toggle-setup-panels")!.hidden=state.phase!=="draft";
+  if (state.phase!=="draft") document.querySelector<HTMLElement>("#admin-setup-sidebar")!.hidden=true;
+  if (state.phase==="draft"&&!generatorInitialized) { generatorInitialized=true; void loadStoredPreview(); }
 
   const enabled: Record<string, boolean> = {
-    start: state.phase === "draft",
+    start: state.phase === "draft" && previewReady,
     pause: state.phase === "running",
     resume: state.phase === "paused",
     end: ["running","paused"].includes(state.phase),
@@ -355,18 +397,21 @@ function patch(payload: AdminPayload) {
   const tps = document.querySelector<HTMLSelectElement>("#tps")!;
   if (Number(tps.value) !== payload.ticksPerSecond) tps.value = String(payload.ticksPerSecond);
 
-  const mapContainer=document.querySelector<HTMLDivElement>("#admin-map")!;
-  const activeRoutes=state.missions.filter(mission=>mission.status==="active").map(mission=>mission.routeNodeIds);
-  if (renderedMapId!==state.map.id || !mapContainer.querySelector("svg.map")) {
-    mapContainer.innerHTML=mapSvg({map:state.map,stations:state.stations,routes:activeRoutes,adminState:state});
-    renderedMapId=state.map.id;
-    enableMapNavigation(mapContainer);
-  } else {
-    mapContainer.querySelector<SVGGElement>("[data-map-layer=routes]")!.innerHTML=routesSvg(state.map,activeRoutes);
-    mapContainer.querySelector<SVGGElement>("[data-map-layer=stations]")!.innerHTML=stationsSvg(state.map,state.stations);
-    mapContainer.querySelector<SVGGElement>("[data-map-layer=admin]")!.innerHTML=adminOverlaySvg(state);
+  if (state.phase!=="draft") {
+    const mapContainer=document.querySelector<HTMLDivElement>("#admin-map")!;
+    const activeRoutes=state.missions.filter(mission=>mission.status==="active").map(mission=>mission.routeNodeIds);
+    if (renderedMapId!==state.map.id || !mapContainer.querySelector("svg.map")) {
+      mapContainer.innerHTML=mapSvg({map:state.map,stations:state.stations,routes:activeRoutes,adminState:state});
+      renderedMapId=state.map.id;
+      enableMapNavigation(mapContainer);
+    } else {
+      mapContainer.querySelector<SVGGElement>("[data-map-layer=routes]")!.innerHTML=routesSvg(state.map,activeRoutes);
+      mapContainer.querySelector<SVGGElement>("[data-map-layer=stations]")!.innerHTML=stationsSvg(state.map,state.stations);
+      mapContainer.querySelector<SVGGElement>("[data-map-layer=baits]")!.innerHTML=baitsSvg(state.map,state.baits);
+      mapContainer.querySelector<SVGGElement>("[data-map-layer=admin]")!.innerHTML=adminOverlaySvg(state);
+    }
+    document.querySelector<HTMLElement>("#map-attribution")!.innerHTML=mapAttributionHtml(state.map);
   }
-  document.querySelector<HTMLElement>("#map-attribution")!.innerHTML=mapAttributionHtml(state.map);
   document.querySelector<HTMLDivElement>("#teams")!.innerHTML = state.teams.map(team=>`<p><span style="color:${team.color}">●</span> <a href="/game/${team.id}">${team.displayName}</a> — ${state.units.filter(unit=>unit.teamId===team.id&&unit.status==="available").length} volných jednotek</p>`).join("");
   document.querySelector<HTMLDivElement>("#standings")!.innerHTML = payload.standings.length
     ? `<ol>${payload.standings.map(item=>`<li>${item.rank}. ${item.teamId} — ${storyTime(item.encounteredAtMinute)}</li>`).join("")}</ol>`
@@ -376,16 +421,28 @@ function patch(payload: AdminPayload) {
 
 document.querySelectorAll<HTMLButtonElement>("[data-action]").forEach(button => button.addEventListener("click", () => void action(button.dataset.action!)));
 document.querySelector<HTMLSelectElement>("#tps")!.addEventListener("change", event => void setTps(Number((event.currentTarget as HTMLSelectElement).value)));
-document.querySelectorAll<HTMLInputElement>("[data-map-option]").forEach(input=>input.addEventListener("input",()=>{updateRangeLabels();schedulePreview();}));
-document.querySelector<HTMLInputElement>("#generator-seed")!.addEventListener("input",schedulePreview);
-document.querySelector<HTMLButtonElement>("#new-seed")!.addEventListener("click",()=>{document.querySelector<HTMLInputElement>("#generator-seed")!.value=`mapa-${Date.now().toString(36)}`;schedulePreview();});
-document.querySelector<HTMLButtonElement>("#apply-generated-map")!.addEventListener("click",()=>void applyGeneratedMap());
+document.querySelectorAll<HTMLInputElement>("[data-map-option]").forEach(input=>input.addEventListener("input",()=>{updateRangeLabels();markGenerationSettingsChanged();}));
+document.querySelector<HTMLInputElement>("#generator-seed")!.addEventListener("input",markGenerationSettingsChanged);
+document.querySelector<HTMLButtonElement>("#new-seed")!.addEventListener("click",()=>{document.querySelector<HTMLInputElement>("#generator-seed")!.value=`mapa-${Date.now().toString(36)}`;markGenerationSettingsChanged();});
+document.querySelector<HTMLButtonElement>("#generate-map")!.addEventListener("click",()=>void generatePreview());
 document.querySelector<HTMLSelectElement>("#detection-team")!.addEventListener("change",renderDetectionPreview);
 document.querySelector<HTMLSelectElement>("#detection-source")!.addEventListener("change",renderDetectionPreview);
 document.querySelectorAll<HTMLInputElement>("[data-speed]").forEach(input=>input.addEventListener("input",renderSpeedEstimates));
 document.querySelector<HTMLButtonElement>("#default-speeds")!.addEventListener("click",()=>applyDefaultMovementSpeeds());
-document.querySelector<HTMLButtonElement>("#save-speeds")!.addEventListener("click",()=>void saveMovementSpeeds());
 document.querySelector<HTMLButtonElement>("#run-simulation")!.addEventListener("click",()=>void runPlayerSimulation());
+function toggleSidebar(button:HTMLButtonElement,sidebar:HTMLElement,otherButton:HTMLButtonElement,otherSidebar:HTMLElement) {
+  sidebar.hidden=!sidebar.hidden; button.setAttribute("aria-expanded",String(!sidebar.hidden));
+  if (!sidebar.hidden&&matchMedia("(max-width: 600px)").matches) {
+    otherSidebar.hidden=true; otherButton.setAttribute("aria-expanded","false");
+  }
+}
+const playToggle=document.querySelector<HTMLButtonElement>("#toggle-play-panels")!;
+const setupToggle=document.querySelector<HTMLButtonElement>("#toggle-setup-panels")!;
+const playSidebar=document.querySelector<HTMLElement>("#admin-play-sidebar")!;
+const setupSidebar=document.querySelector<HTMLElement>("#admin-setup-sidebar")!;
+playToggle.addEventListener("click",()=>toggleSidebar(playToggle,playSidebar,setupToggle,setupSidebar));
+setupToggle.addEventListener("click",()=>toggleSidebar(setupToggle,setupSidebar,playToggle,playSidebar));
+if (matchMedia("(max-width: 600px)").matches) { playSidebar.hidden=true; playToggle.setAttribute("aria-expanded","false"); }
 updateRangeLabels();
 
 async function refresh() {

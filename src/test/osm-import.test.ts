@@ -31,7 +31,7 @@ test("Overpass conversion separates simplified routing from full cartography",()
   assert.ok(shortestRoute(map,"osm-1","osm-5").distanceKm>0);
   assert.equal(map.source?.attribution,"© OpenStreetMap contributors");
 
-  const svg=mapSvg({map,stations:[{id:"base",teamId:"modry",kind:"base",nodeId:map.defaultBaseNodeId,activeAtMinute:0}]});
+  const svg=mapSvg({map,stations:[{id:"base",teamId:"modra",kind:"base",nodeId:map.defaultBaseNodeId,activeAtMinute:0}]});
   assert.match(svg,/class="map-feature map-road minor"/);
   assert.match(svg,/class="map-feature map-forest minor"/);
   assert.match(svg,/data-map-layer="grid"/);

@@ -47,7 +47,7 @@ function organicOptions(data:Record<string,unknown>):OrganicMapOptions {
   const seed=requiredString(data,"seed").trim();
   if (seed==="") throw new Error("Chybí údaj: seed");
   if (seed.length>80) throw new Error("Semínko mapy je příliš dlouhé");
-  const gridSize=requiredNumber(data,"gridSize",31,101,true);
+  const gridSize=requiredNumber(data,"gridSize",31,301,true);
   if (gridSize%2===0) throw new Error("Jemnost tras musí být liché číslo");
   const values={
     seed,widthKm:requiredNumber(data,"widthKm",80,1_000),heightKm:requiredNumber(data,"heightKm",80,1_000),gridSize,
@@ -65,7 +65,7 @@ function organicOptions(data:Record<string,unknown>):OrganicMapOptions {
 function generatedMap(data:Record<string,unknown>) {
   const options=organicOptions(data); const map=generateOrganicMap(options);
   const campNodeId=map.defaultCampNodeId; const playable=campNodeId!==undefined&&map.edges.length>0;
-  return {map,campNodeId,stats:{pois:map.nodes.filter(node=>node.kind==="poi").length,nodes:map.nodes.length,roads:map.edges.length,playable}};
+  return {settings:options,map,campNodeId,stats:{pois:map.nodes.filter(node=>node.kind==="poi").length,nodes:map.nodes.length,roads:map.edges.length,playable}};
 }
 
 function czechError(error: unknown): string {
@@ -83,6 +83,7 @@ function czechError(error: unknown): string {
     "Simulation duration must be between 10 and 240 minutes":"Délka simulace musí být mezi 10 a 240 minutami.",
     "Simulation needs at least one camp candidate":"Mapa nemá žádné vhodné místo pro simulovaný tábor.",
     "Coin income rates are invalid":"Sazby příjmu mincí musí obsahovat jednu až šest hodnot od 0 do 10000.",
+    "Stored map preview not found":"Uložený náhled mapy nebyl nalezen. Vygenerujte mapu znovu.",
     "Unknown team":"Neznámý tým.",
     "Report not found":"Hlášení nebylo nalezeno.",
     "Unknown station":"Stanoviště nebylo nalezeno.",
@@ -116,10 +117,15 @@ export function createReconServer(runtime: MatchRuntime) {
       if (url.pathname === "/api/admin/state" && request.method === "GET") {
         json(response, 200, { state: runtime.engine.state, ticksPerSecond: runtime.currentTicksPerSecond, standings: runtime.engine.standings() }); return;
       }
+      if (url.pathname === "/api/admin/map/preview" && request.method === "GET") {
+        if (runtime.engine.state.phase!=="draft") throw new Error("Expected match phase draft");
+        json(response,200,{preview:await runtime.store.readMapPreview()}); return;
+      }
       if (url.pathname === "/api/admin/map/preview" && request.method === "POST") {
         if (runtime.engine.state.phase!=="draft") throw new Error("Expected match phase draft");
         const generated=generatedMap(await body(request));
-        json(response,200,{map:generated.map,stats:generated.stats}); return;
+        await runtime.store.writeMapPreview({settings:generated.settings,map:generated.map,stats:generated.stats});
+        json(response,200,{settings:generated.settings,map:generated.map,stats:generated.stats}); return;
       }
       if (url.pathname === "/api/admin/map/apply" && request.method === "POST") {
         if (runtime.engine.state.phase!=="draft") throw new Error("Expected match phase draft");
@@ -137,22 +143,24 @@ export function createReconServer(runtime: MatchRuntime) {
       }
       if (url.pathname==="/api/admin/simulation/run"&&request.method==="POST") {
         if (runtime.engine.state.phase!=="draft") throw new Error("Expected match phase draft");
-        const data=await body(request); const generated=generatedMap(data);
-        if (!generated.campNodeId) throw new Error("Playable map requires at least two POIs");
+        const data=await body(request); const preview=await runtime.store.readMapPreview();
+        if (!preview||preview.map.id!==requiredString(data,"mapPreviewId")) throw new Error("Stored map preview not found");
+        const campNodeId=preview.map.defaultCampNodeId;
+        if (!campNodeId) throw new Error("Playable map requires at least two POIs");
         const teamId=requiredString(data,"teamId");
         const team=runtime.engine.state.teams.find(candidate=>candidate.id===teamId);
         if (!team) throw new Error("Unknown team");
-        const config=configForMap(generated.map,generated.campNodeId,runtime.engine.state.config);
+        const config=configForMap(preview.map,campNodeId,runtime.engine.state.config);
         config.speedKmPerHour={
           scout:requiredNumber(data,"scout",1,5_000),patrol:requiredNumber(data,"patrol",1,5_000),
           builder:requiredNumber(data,"builder",1,5_000),bandit:requiredNumber(data,"bandit",1,5_000),
         };
         if (!Array.isArray(data.coinIncomeRates)||!data.coinIncomeRates.every(rate=>typeof rate==="number"&&Number.isFinite(rate))) throw new Error("Coin income rates are invalid");
         const result=await simulatePlayers({
-          map:generated.map,config,team,ticksPerSecond:requiredNumber(data,"ticksPerSecond",.25,50),
+          map:preview.map,config,team,ticksPerSecond:requiredNumber(data,"ticksPerSecond",.25,50),
           trials:requiredNumber(data,"trials",1,30,true),maxRealMinutes:requiredNumber(data,"maxRealMinutes",10,240,true),
           coinIncomeRates:data.coinIncomeRates as number[],
-          seed:`${generated.map.id}:${teamId}`,
+          seed:`${preview.map.id}:${teamId}`,
         });
         json(response,200,{result}); return;
       }
@@ -163,9 +171,32 @@ export function createReconServer(runtime: MatchRuntime) {
           runtime.setTicksPerSecond(Number(data.ticksPerSecond));
           json(response, 200, { ok:true }); return;
         }
+        const storedPreview=action==="start"&&"mapPreviewId" in data?await runtime.store.readMapPreview():undefined;
+        if ("mapPreviewId" in data&&(!storedPreview||storedPreview.map.id!==requiredString(data,"mapPreviewId"))) throw new Error("Stored map preview not found");
         await runtime.execute(async (engine) => {
           await engine.idempotent(requestId, async () => {
-            if (action === "start") await engine.start(); else if (action === "pause") await engine.pause();
+            if (action === "start") {
+              if (storedPreview) {
+                const campNodeId=storedPreview.map.defaultCampNodeId;
+                if (!campNodeId) throw new Error("Playable map requires at least two POIs");
+                const config=configForMap(storedPreview.map,campNodeId,engine.state.config);
+                config.speedKmPerHour={
+                  scout:requiredNumber(data,"scout",1,5_000),patrol:requiredNumber(data,"patrol",1,5_000),
+                  builder:requiredNumber(data,"builder",1,5_000),bandit:requiredNumber(data,"bandit",1,5_000),
+                };
+                await engine.configureMap(storedPreview.map,config,campNodeId);
+              } else if ("seed" in data) {
+                const generated=generatedMap(data);
+                if (!generated.campNodeId) throw new Error("Playable map requires at least two POIs");
+                const config=configForMap(generated.map,generated.campNodeId,engine.state.config);
+                config.speedKmPerHour={
+                  scout:requiredNumber(data,"scout",1,5_000),patrol:requiredNumber(data,"patrol",1,5_000),
+                  builder:requiredNumber(data,"builder",1,5_000),bandit:requiredNumber(data,"bandit",1,5_000),
+                };
+                await engine.configureMap(generated.map,config,generated.campNodeId);
+              }
+              await engine.start();
+            } else if (action === "pause") await engine.pause();
             else if (action === "resume") await engine.resume(); else if (action === "end") await engine.end();
             else if (action === "reveal") await engine.reveal(); else throw new Error("Neznámý povel správce");
           });
@@ -184,6 +215,7 @@ export function createReconServer(runtime: MatchRuntime) {
             if (action === "patrol") await engine.dispatchPatrol(teamId,requiredString(data,"unitId"),Array.isArray(data.waypointNodeIds)?data.waypointNodeIds.map(String):[]);
             else if (action === "scout") await engine.dispatchScout(teamId,requiredString(data,"unitId"),requiredString(data,"destinationNodeId"),Number(data.stayMinutes));
             else if (action === "construction") await engine.dispatchConstruction(teamId,requiredString(data,"unitId"),requiredString(data,"targetNodeId"));
+            else if (action === "bait") await engine.dispatchBait(teamId,requiredString(data,"unitId"),requiredString(data,"targetNodeId"));
             else if (action === "transfer") await engine.transfer(teamId,requiredString(data,"unitId"),requiredString(data,"destinationStationId"));
             else if (action === "recruit") await engine.recruit(teamId,requiredString(data,"type") as UnitType,requiredString(data,"tierId"));
             else if (action === "reportStatus") await engine.setReportStatus(teamId,requiredString(data,"reportId"),requiredString(data,"status") as "read"|"delivered");
@@ -200,6 +232,7 @@ export function createReconServer(runtime: MatchRuntime) {
         if (action === "patrol") quote = runtime.engine.quotePatrol(teamId,requiredString(data,"unitId"),Array.isArray(data.waypointNodeIds)?data.waypointNodeIds.map(String):[]);
         else if (action === "scout") quote = runtime.engine.quoteScout(teamId,requiredString(data,"unitId"),requiredString(data,"destinationNodeId"),Number(data.stayMinutes));
         else if (action === "construction") quote = runtime.engine.quoteConstruction(teamId,requiredString(data,"unitId"),requiredString(data,"targetNodeId"));
+        else if (action === "bait") quote = runtime.engine.quoteBait(teamId,requiredString(data,"unitId"),requiredString(data,"targetNodeId"));
         else if (action === "transfer") quote = runtime.engine.quoteTransfer(teamId,requiredString(data,"unitId"),requiredString(data,"destinationStationId"));
         else throw new Error("Tento rozkaz nelze nacenit");
         json(response,200,{quote}); return;

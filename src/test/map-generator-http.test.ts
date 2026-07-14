@@ -12,7 +12,7 @@ import { MatchRuntime } from "../server/runtime.js";
 
 const settings={seed:"ui-test",widthKm:120,heightKm:120,gridSize:31,poiCount:16,centerDensityBias:2.5,thirdConnectionRatio:.35,loopRatio:.2,lakeCount:1,mountainCount:1,forestCount:2,roadReuse:.4,forestCost:1.7};
 
-test("admin can preview, apply, and replay a generated map before start",async()=>{
+test("admin start locks the previewed map and speeds, then replay restores them",async()=>{
   const directory=await mkdtemp(path.join(tmpdir(),"recon-generator-http-"));
   const runtime=await MatchRuntime.create(directory,{id:"generator",seed:"seed",map:syntheticMap,config:{...structuredClone(defaultConfig),banditCount:0},teams:exampleTeams(),campNodeId:"E2"});
   const server=createReconServer(runtime);
@@ -30,6 +30,11 @@ test("admin can preview, apply, and replay a generated map before start",async()
     assert.match(adminAsset,/Analýza hlášení/);
     assert.match(adminAsset,/neomezenými mincemi/);
     assert.match(adminAsset,/simulation-matrix/);
+    assert.match(adminAsset,/admin-shell/);
+    assert.match(adminAsset,/Vygenerovat mapu/);
+    assert.doesNotMatch(adminAsset,/Použít tuto mapu/);
+    const emptyStoredPreview=await (await fetch(`${base}/api/admin/map/preview`)).json() as {preview?:unknown};
+    assert.equal(emptyStoredPreview.preview,undefined);
 
     const terrainOnlyResponse=await fetch(`${base}/api/admin/map/preview`,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({...settings,poiCount:0})});
     assert.equal(terrainOnlyResponse.status,200);
@@ -45,16 +50,12 @@ test("admin can preview, apply, and replay a generated map before start",async()
     assert.ok(preview.stats.nodes>=settings.poiCount);
     assert.ok(preview.stats.roads>=preview.stats.nodes-1);
     selectedMapId=preview.map.id;
+    const storedPreview=await (await fetch(`${base}/api/admin/map/preview`)).json() as {preview:{settings:typeof settings;map:RoadMap}};
+    assert.equal(storedPreview.preview.map.id,selectedMapId);
+    assert.deepEqual(Object.fromEntries(Object.keys(settings).map(key=>[key,storedPreview.preview.settings[key as keyof typeof settings]])),settings);
 
-    const applyResponse=await fetch(`${base}/api/admin/map/apply`,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({...settings,requestId:"apply-map-1"})});
-    assert.equal(applyResponse.status,200);
     const speeds={scout:24,patrol:18,builder:12,bandit:20};
-    const state=await (await fetch(`${base}/api/admin/state`)).json() as {state:{map:{id:string;defaultBaseNodeId:string};config:{speedKmPerHour:typeof speeds};stations:Array<{kind:string;nodeId:string}>}};
-    assert.equal(state.state.map.id,preview.map.id);
-    assert.deepEqual(state.state.config.speedKmPerHour,defaultMovementSpeedsForMap(preview.map));
-    assert.ok(state.state.stations.filter(station=>station.kind==="base").every(station=>station.nodeId===state.state.map.defaultBaseNodeId));
-
-    const simulationResponse=await fetch(`${base}/api/admin/simulation/run`,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({...settings,...defaultMovementSpeedsForMap(preview.map),teamId:"modry",ticksPerSecond:1,trials:1,maxRealMinutes:10,coinIncomeRates:[5,20]})});
+    const simulationResponse=await fetch(`${base}/api/admin/simulation/run`,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({mapPreviewId:selectedMapId,...defaultMovementSpeedsForMap(preview.map),teamId:"modra",ticksPerSecond:1,trials:1,maxRealMinutes:10,coinIncomeRates:[5,20]})});
     assert.equal(simulationResponse.status,200);
     const simulation=await simulationResponse.json() as {result:{campCandidates:number;unlimitedMoneyRun:boolean;summaries:Array<{policy:string;trials:number;coinIncomePerRealMinute:number|null}>}};
     assert.ok(simulation.result.campCandidates>0);
@@ -63,17 +64,20 @@ test("admin can preview, apply, and replay a generated map before start",async()
     assert.equal(simulation.result.summaries.filter(summary=>summary.coinIncomePerRealMinute===null).length,4);
     assert.ok(simulation.result.summaries.every(summary=>summary.trials===1));
 
-    const speedResponse=await fetch(`${base}/api/admin/config/speeds`,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({...speeds,requestId:"configure-speeds"})});
-    assert.equal(speedResponse.status,200);
-
-    await fetch(`${base}/api/admin/action`,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({action:"start",requestId:"start-generated"})});
+    const startResponse=await fetch(`${base}/api/admin/action`,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({mapPreviewId:selectedMapId,...speeds,action:"start",requestId:"start-generated"})});
+    assert.equal(startResponse.status,200);
+    const state=await (await fetch(`${base}/api/admin/state`)).json() as {state:{phase:string;map:{id:string;defaultBaseNodeId:string};config:{speedKmPerHour:typeof speeds};stations:Array<{kind:string;nodeId:string}>}};
+    assert.equal(state.state.phase,"running");
+    assert.equal(state.state.map.id,preview.map.id);
+    assert.deepEqual(state.state.config.speedKmPerHour,speeds);
+    assert.ok(state.state.stations.filter(station=>station.kind==="base").every(station=>station.nodeId===state.state.map.defaultBaseNodeId));
     const latePreview=await fetch(`${base}/api/admin/map/preview`,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(settings)});
     assert.equal(latePreview.status,400);
     const lateApply=await fetch(`${base}/api/admin/map/apply`,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({...settings,requestId:"late-map"})});
     assert.equal(lateApply.status,400);
     const lateSpeeds=await fetch(`${base}/api/admin/config/speeds`,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({...speeds,requestId:"late-speeds"})});
     assert.equal(lateSpeeds.status,400);
-    const lateSimulation=await fetch(`${base}/api/admin/simulation/run`,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({...settings,...speeds,teamId:"modry",ticksPerSecond:1,trials:1,maxRealMinutes:10,coinIncomeRates:[5,20]})});
+    const lateSimulation=await fetch(`${base}/api/admin/simulation/run`,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({mapPreviewId:selectedMapId,...speeds,teamId:"modra",ticksPerSecond:1,trials:1,maxRealMinutes:10,coinIncomeRates:[5,20]})});
     assert.equal(lateSimulation.status,400);
   } finally {
     await new Promise<void>((resolve,reject)=>server.close(error=>error?reject(error):resolve()));
@@ -84,5 +88,6 @@ test("admin can preview, apply, and replay a generated map before start",async()
   assert.equal(recovered.engine.state.map.id,selectedMapId);
   assert.deepEqual(recovered.engine.state.config.speedKmPerHour,{scout:24,patrol:18,builder:12,bandit:20});
   assert.equal(recovered.engine.state.phase,"paused");
+  assert.equal((await recovered.store.readMapPreview())?.map.id,selectedMapId);
   await recovered.close();
 });

@@ -102,7 +102,7 @@ test("a generated map starts a populated match",async()=>{
   const config=configForMap(map,map.defaultCampNodeId!,defaultConfig);
   const engine=await MatchEngine.create({id:"organic",seed:"engine",map,config,teams:exampleTeams(),campNodeId:map.defaultCampNodeId!},async()=>{});
   await engine.start();
-  assert.equal(engine.state.bandits.length,defaultConfig.banditCount);
+  assert.equal(engine.state.bandits.length,defaultConfig.banditCount*engine.state.teams.length);
   assert.ok(engine.state.bandits.every(journey=>journey.routeNodeIds.length>2));
 });
 
