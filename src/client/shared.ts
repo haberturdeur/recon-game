@@ -1,4 +1,4 @@
-import type { DetectionPoint, MatchState, Point, RoadMap, Station, TeamView, TrajectorySegment } from "../domain/types.js";
+import type { Bait, DetectionPoint, MatchState, Point, RoadMap, Station, TeamView, TrajectorySegment } from "../domain/types.js";
 import { edgeGeometry, pointAlongEdge } from "../domain/graph.js";
 
 export function storyTime(totalMinutes: number): string {
@@ -10,7 +10,7 @@ export function storyTime(totalMinutes: number): string {
 export const phaseCs = (phase: string) => ({draft:"příprava",running:"hra běží",paused:"pozastaveno",ended:"ukončeno",revealed:"výsledky odhaleny"}[phase] ?? phase);
 export const unitTypeCs = (type: string) => ({scout:"průzkumník",patrol:"patrola",builder:"stavební četa"}[type] ?? type);
 export const unitStatusCs = (status: string) => ({available:"volná",mission:"na výpravě",recruiting:"ve výcviku"}[status] ?? status);
-export const missionTypeCs = (type: string) => ({scout:"průzkum",patrol:"patrola",construction:"stavba",transfer:"přesun"}[type] ?? type);
+export const missionTypeCs = (type: string) => ({scout:"průzkum",patrol:"patrola",construction:"stavba",bait:"návnada",transfer:"přesun"}[type] ?? type);
 
 export async function api<T>(url: string, init?: RequestInit): Promise<T> {
   const response = await fetch(url, init);
@@ -37,7 +37,7 @@ function mapDisplayDimension(map: RoadMap): number {
 }
 
 export function mapSvg(input: {
-  map: RoadMap; stations: Station[]; routes?: string[][]; selectedNode?: string; adminState?: MatchState;
+  map:RoadMap;stations:Station[];baits?:Bait[];routes?:string[][];selectedNode?:string;adminState?:MatchState;
 }): string {
   const { map } = input;
   const visualPoints = map.features?.flatMap((feature) => feature.points) ?? [];
@@ -67,7 +67,7 @@ export function mapSvg(input: {
     const poi=node.kind==="poi";
     const className = `node ${map.source ? "osm-node placeable-node" : ""} ${junction ? "osm-junction" : ""} ${poi ? "poi-node" : ""} ${node.id === input.selectedNode ? "selected" : ""}`;
     const title=poi?"Významné místo — bod pro umístění":junction?"Křižovatka — bod pro umístění":map.source?"Bod pro umístění":node.id;
-    return `<circle data-node="${node.id}" class="${className}" cx="${node.x}" cy="${node.y}" r="${nodeRadius*(poi?1.35:1)}"><title>${title}</title></circle>`;
+    return `<circle data-map-marker data-node="${node.id}" class="${className}" cx="${node.x}" cy="${node.y}" r="${nodeRadius*(poi?1.35:1)}"><title>${title}</title></circle>`;
   }).join("");
   return `<svg class="map" data-map-id="${map.id}" viewBox="${minX} ${minY} ${width} ${height}" role="img" aria-label="Mapa cest">
     <g data-map-layer="cartography">${cartography}</g>
@@ -76,6 +76,7 @@ export function mapSvg(input: {
     <g data-map-layer="routes">${routesSvg(map,input.routes ?? [])}</g>
     <g data-map-layer="nodes">${nodes}</g>
     <g data-map-layer="stations">${stationsSvg(map,input.stations)}</g>
+    <g data-map-layer="baits">${baitsSvg(map,input.baits??input.adminState?.baits??[])}</g>
     <g data-map-layer="admin">${input.adminState ? adminOverlaySvg(input.adminState) : ""}</g>
   </svg>`;
 }
@@ -114,7 +115,16 @@ export function routesSvg(map: RoadMap, routes: string[][]): string {
 
 export function stationsSvg(map: RoadMap, stations: Station[]): string {
   const radius=mapDisplayDimension(map)/250;
-  return stations.map((station) => { const node = map.nodes.find((item) => item.id === station.nodeId)!; return `<rect class="station" x="${node.x-radius}" y="${node.y-radius}" width="${radius*2}" height="${radius*2}" fill="${station.kind === "base" ? "#2563eb" : "#6d733c"}"><title>${station.kind === "base" ? "Hlavní základna" : "Předsunutá hláska"}</title></rect>`; }).join("");
+  return stations.map((station) => { const node = map.nodes.find((item) => item.id === station.nodeId)!; return `<rect data-map-marker class="station" x="${node.x-radius}" y="${node.y-radius}" width="${radius*2}" height="${radius*2}" fill="${station.kind === "base" ? "#2563eb" : "#6d733c"}"><title>${station.kind === "base" ? "Hlavní základna" : "Předsunutá hláska"}</title></rect>`; }).join("");
+}
+
+export function baitsSvg(map:RoadMap,baits:Bait[]):string {
+  const radius=mapDisplayDimension(map)/220;
+  return baits.map(bait=>{
+    const node=map.nodes.find(item=>item.id===bait.nodeId); if (!node) return "";
+    const opacity=bait.status==="active"?1:.3;
+    return `<path data-map-marker class="bait bait-${bait.status}" opacity="${opacity}" d="M${node.x-radius},${node.y-radius} L${node.x+radius},${node.y-radius} L${node.x},${node.y+radius} Z"><title>${bait.status==="active"?"Aktivní návnada":"Spotřebovaná návnada"}</title></path>`;
+  }).join("");
 }
 
 export function detectionCurveSvg(center:Point,curve:DetectionPoint[],color:string,key:string):string {
@@ -130,14 +140,19 @@ export function adminOverlaySvg(state: MatchState): string {
   const map=state.map;
   const size=mapDisplayDimension(map)/250;
   const camp = map.nodes.find((node) => node.id === state.campNodeId)!;
-  const campMark = `<path class="camp" d="M${camp.x-size},${camp.y+size} L${camp.x},${camp.y-size*1.3} L${camp.x+size},${camp.y+size} Z"><title>Tábor banditů</title></path>`;
-  const bandits = state.bandits.map((journey) => { const point = pointAlong(map, journey.segments, state.simMinute); return point ? `<circle class="bandit" cx="${point.x}" cy="${point.y}" r="${size*0.65}"><title>${journey.banditId}</title></circle>` : ""; }).join("");
+  const campMark = `<path data-map-marker class="camp" d="M${camp.x-size},${camp.y+size} L${camp.x},${camp.y-size*1.3} L${camp.x+size},${camp.y+size} Z"><title>Tábor banditů</title></path>`;
+  const bandits = state.bandits.map((journey) => {
+    const point=pointAlong(map,journey.segments,state.simMinute); if (!point) return "";
+    const teamIndex=Math.max(0,state.teams.findIndex(team=>team.id===journey.teamId));
+    const team=state.teams[teamIndex]; const radius=size*.72*Math.max(.35,1-teamIndex*.16);
+    return `<circle data-map-marker class="bandit" style="fill:${team?.color??"#191919"}" cx="${point.x}" cy="${point.y}" r="${radius}"><title>${team?.displayName??journey.teamId}: ${journey.banditId}${journey.baitId?" — cesta k návnadě":""}</title></circle>`;
+  }).join("");
   const units = state.missions.filter((mission) => mission.status === "active").map((mission) => {
     const point = pointAlong(map, mission.segments, state.simMinute);
     const unit = state.units.find((candidate) => candidate.id === mission.unitId);
     const team = state.teams.find((candidate) => candidate.id === mission.teamId);
     if (!point || !unit || !team) return "";
-    return `<circle data-mission-unit="${mission.id}" class="unit unit-${unit.type}" cx="${point.x}" cy="${point.y}" r="${size}" fill="${team.color}"><title>${team.displayName}: ${unitTypeCs(unit.type)} — ${missionTypeCs(mission.type)}</title></circle>`;
+    return `<circle data-map-marker data-mission-unit="${mission.id}" class="unit unit-${unit.type}" cx="${point.x}" cy="${point.y}" r="${size}" fill="${team.color}"><title>${team.displayName}: ${unitTypeCs(unit.type)} — ${missionTypeCs(mission.type)}</title></circle>`;
   }).join("");
   return campMark+bandits+units;
 }
@@ -151,7 +166,11 @@ export function enableMapNavigation(container: HTMLElement): void {
   if (!svg || svg.dataset.navigationEnabled) return;
   svg.dataset.navigationEnabled="true";
   let view=svg.viewBox.baseVal;
-  const setView=(x:number,y:number,width:number,height:number)=>svg.setAttribute("viewBox",`${x} ${y} ${width} ${height}`);
+  const initialViewWidth=view.width;
+  const setView=(x:number,y:number,width:number,height:number)=>{
+    svg.setAttribute("viewBox",`${x} ${y} ${width} ${height}`);
+    svg.style.setProperty("--map-marker-scale",String(Math.max(1,width/(initialViewWidth*1.15))));
+  };
   svg.addEventListener("wheel",event=>{
     event.preventDefault();
     const rect=svg.getBoundingClientRect();

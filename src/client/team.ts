@@ -17,9 +17,11 @@ app.innerHTML = `<header><h1 id="team-name"></h1><span id="phase" class="status"
 <section class="card team-order-card"><h2>Průzkumník</h2><label>Jednotka<select id="scout-unit"></select></label><label>Doba na místě (minut)<input id="scout-stay" type="number" min="0" value="60"></label><button id="send-scout">Zobrazit a potvrdit rozkaz</button></section>
 <section class="card team-order-card"><h2>Patrola</h2><label>Jednotka<select id="patrol-unit"></select></label><p>Body: <span id="patrol-waypoints">žádné</span></p><div class="actions"><button class="secondary" id="add-waypoint">Přidat vybraný bod</button><button id="send-patrol">Zobrazit a potvrdit rozkaz</button></div></section>
 <section class="card team-order-card"><h2>Stavba hlásky</h2><label>Stavební četa<select id="builder-unit"></select></label><button id="send-builder">Zobrazit a potvrdit rozkaz</button></section>
+<section class="card team-order-card"><h2>Stavba návnady</h2><p class="muted">Aktivní návnada přesměruje nejbližšího dosud nevypraveného banditu a poté se spotřebuje.</p><label>Stavební četa<select id="bait-builder-unit"></select></label><button id="send-bait">Zobrazit a potvrdit rozkaz</button></section>
 <section class="card team-order-card"><h2>Přesun jednotky</h2><label>Jednotka<select id="transfer-unit"></select></label><label>Cílová základna<select id="transfer-station"></select></label><button id="send-transfer">Zobrazit a potvrdit rozkaz</button></section>
 <section class="card team-order-card"><h2>Nábor</h2><label>Typ<select id="recruit-type"><option value="scout">Průzkumník</option><option value="patrol">Patrola</option><option value="builder">Stavební četa</option></select></label><label>Úroveň<select id="recruit-tier"><option value="basic">Základní</option><option value="advanced">Pokročilá</option></select></label><button id="recruit">Zahájit nábor</button></section>
 </div>
+<section class="card"><h2>Návnady</h2><div id="baits"></div></section>
 <section class="card"><h2>Jednotky</h2><table><thead><tr><th>Jednotka</th><th>Typ</th><th>Stav</th><th>Stanoviště</th></tr></thead><tbody id="units"></tbody></table></section>
 <section class="card"><h2>Hlášení</h2><div id="reports"></div></section>
 </main>`;
@@ -71,9 +73,9 @@ function patch(payload: TeamPayload) {
   document.querySelector("#patrol-waypoints")!.textContent = patrolWaypoints.join(" → ") || "žádné";
 
   const activeRoutes = state.missions.filter(mission=>mission.status==="active").map(mission=>mission.routeNodeIds);
-  const mapSignature = JSON.stringify({stations:state.stations.map(station=>[station.id,station.nodeId]),routes:activeRoutes,selectedNode});
+  const mapSignature = JSON.stringify({stations:state.stations.map(station=>[station.id,station.nodeId]),baits:state.baits.map(bait=>[bait.id,bait.nodeId,bait.status]),routes:activeRoutes,selectedNode});
   if (mapSignature !== lastMapSignature) {
-    document.querySelector<HTMLDivElement>("#team-map")!.innerHTML = mapSvg({map:state.map,stations:state.stations,routes:activeRoutes,selectedNode});
+    document.querySelector<HTMLDivElement>("#team-map")!.innerHTML = mapSvg({map:state.map,stations:state.stations,baits:state.baits,routes:activeRoutes,selectedNode});
     lastMapSignature = mapSignature;
     enableMapNavigation(document.querySelector<HTMLDivElement>("#team-map")!);
   }
@@ -84,20 +86,23 @@ function patch(payload: TeamPayload) {
   syncOptions("scout-unit",unitOptions("scout"));
   syncOptions("patrol-unit",unitOptions("patrol"));
   syncOptions("builder-unit",unitOptions("builder"));
+  syncOptions("bait-builder-unit",unitOptions("builder"));
   syncOptions("transfer-unit",unitOptions());
   syncOptions("transfer-station",state.stations.map(station=>({value:station.id,label:station.id})));
 
   const ordersEnabled = state.phase === "running" && !submittingOrder;
   const phaseHint = state.phase !== "running" ? "Rozkazy lze zadávat pouze během spuštěné hry." : submittingOrder ? "Zpracovává se předchozí rozkaz." : "";
-  document.querySelectorAll<HTMLButtonElement>("#send-scout,#send-patrol,#send-builder,#send-transfer,#recruit").forEach(button=>button.title=phaseHint);
+  document.querySelectorAll<HTMLButtonElement>("#send-scout,#send-patrol,#send-builder,#send-bait,#send-transfer,#recruit").forEach(button=>button.title=phaseHint);
   document.querySelector<HTMLButtonElement>("#send-scout")!.disabled = !ordersEnabled || !selectedNode || available.every(unit=>unit.type!=="scout");
   document.querySelector<HTMLButtonElement>("#add-waypoint")!.disabled = submittingOrder || !selectedNode;
   document.querySelector<HTMLButtonElement>("#send-patrol")!.disabled = !ordersEnabled || patrolWaypoints.length===0 || available.every(unit=>unit.type!=="patrol");
   document.querySelector<HTMLButtonElement>("#send-builder")!.disabled = !ordersEnabled || !selectedNode || available.every(unit=>unit.type!=="builder");
+  document.querySelector<HTMLButtonElement>("#send-bait")!.disabled = !ordersEnabled || !selectedNode || available.every(unit=>unit.type!=="builder");
   document.querySelector<HTMLButtonElement>("#send-transfer")!.disabled = !ordersEnabled || available.length===0 || state.stations.length===0;
   document.querySelector<HTMLButtonElement>("#recruit")!.disabled = !ordersEnabled;
 
   const unitsHtml = state.units.map(unit=>`<tr><td>${unit.id}</td><td>${unitTypeCs(unit.type)}</td><td>${unitStatusCs(unit.status)}</td><td>${unit.stationId}</td></tr>`).join("");
+  document.querySelector("#baits")!.innerHTML=state.baits.length?state.baits.map(bait=>`<p><strong>${bait.status==="active"?"Aktivní":"Spotřebovaná"}</strong> · ${bait.nodeId}</p>`).join(""):`<p class="muted">Žádné návnady.</p>`;
   const unitsBody = document.querySelector<HTMLTableSectionElement>("#units")!;
   if (unitsBody.innerHTML !== unitsHtml) unitsBody.innerHTML = unitsHtml;
   const reportsHtml = state.reports.slice().reverse().map(report=>`<article class="report ${report.status}"><h3>${report.titleCs}</h3><p>${report.bodyCs}</p><div class="actions">${report.status==="new"?`<button data-report-read="${report.id}">Přečteno organizátorem</button>`:""}${report.status!=="delivered"?`<button data-report-delivered="${report.id}">Slovně předáno týmu</button>`:`<span class="status">Předáno</span>`}</div></article>`).join("") || `<p class="muted">Žádná hlášení.</p>`;
@@ -134,6 +139,7 @@ document.querySelector("#add-waypoint")!.addEventListener("click",()=>{if(select
 document.querySelector("#send-scout")!.addEventListener("click",()=>void quoteAndOrder({action:"scout",unitId:(document.querySelector<HTMLSelectElement>("#scout-unit")!).value,destinationNodeId:selectedNode,stayMinutes:Number((document.querySelector<HTMLInputElement>("#scout-stay")!).value)}));
 document.querySelector("#send-patrol")!.addEventListener("click",()=>void quoteAndOrder({action:"patrol",unitId:(document.querySelector<HTMLSelectElement>("#patrol-unit")!).value,waypointNodeIds:[...patrolWaypoints]}));
 document.querySelector("#send-builder")!.addEventListener("click",()=>void quoteAndOrder({action:"construction",unitId:(document.querySelector<HTMLSelectElement>("#builder-unit")!).value,targetNodeId:selectedNode}));
+document.querySelector("#send-bait")!.addEventListener("click",()=>void quoteAndOrder({action:"bait",unitId:(document.querySelector<HTMLSelectElement>("#bait-builder-unit")!).value,targetNodeId:selectedNode}));
 document.querySelector("#send-transfer")!.addEventListener("click",()=>void quoteAndOrder({action:"transfer",unitId:(document.querySelector<HTMLSelectElement>("#transfer-unit")!).value,destinationStationId:(document.querySelector<HTMLSelectElement>("#transfer-station")!).value}));
 document.querySelector("#recruit")!.addEventListener("click",()=>void order({action:"recruit",type:(document.querySelector<HTMLSelectElement>("#recruit-type")!).value,tierId:(document.querySelector<HTMLSelectElement>("#recruit-tier")!).value}));
 

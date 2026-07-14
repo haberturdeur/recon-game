@@ -1,4 +1,4 @@
-import type { DomainEvent, MatchState, Mission, Report, Station, Unit, BanditJourney, Discovery, BufferedObservation, GameConfig, RoadMap } from "./types.js";
+import type { Bait, DomainEvent, MatchState, Mission, Report, Station, Unit, BanditJourney, Discovery, BufferedObservation, GameConfig, RoadMap } from "./types.js";
 
 export function applyEvent(current: MatchState | undefined, event: DomainEvent): MatchState {
   if (event.type === "match.created") {
@@ -8,6 +8,7 @@ export function applyEvent(current: MatchState | undefined, event: DomainEvent):
   const state = current;
   state.simMinute = event.simMinute;
   state.processedIdempotencyKeys ??= [];
+  state.baits ??= [];
   if (event.idempotencyKey && !state.processedIdempotencyKeys.includes(event.idempotencyKey)) {
     state.processedIdempotencyKeys.push(event.idempotencyKey);
   }
@@ -59,6 +60,15 @@ export function applyEvent(current: MatchState | undefined, event: DomainEvent):
       break;
     }
     case "outpost.activated": state.stations.push(structuredClone((event.payload as { station: Station }).station)); break;
+    case "bait.activated": state.baits.push(structuredClone((event.payload as {bait:Bait}).bait)); break;
+    case "bait.assigned": {
+      const payload=event.payload as {baitId:string;journey:BanditJourney};
+      const bait=state.baits.find(candidate=>candidate.id===payload.baitId);
+      if (bait) { bait.status="consumed"; bait.consumedAtMinute=event.simMinute; }
+      state.bandits=state.bandits.filter(candidate=>candidate.teamId!==payload.journey.teamId||candidate.banditId!==payload.journey.banditId);
+      state.bandits.push(structuredClone(payload.journey));
+      break;
+    }
     case "unit.recruitmentStarted": state.units.push(structuredClone((event.payload as { unit: Unit }).unit)); break;
     case "unit.recruited": {
       const { unitId } = event.payload as { unitId: string };
@@ -68,7 +78,7 @@ export function applyEvent(current: MatchState | undefined, event: DomainEvent):
     }
     case "bandit.journeyStarted": {
       const journey = structuredClone((event.payload as { journey: BanditJourney }).journey);
-      state.bandits = state.bandits.filter((candidate) => candidate.banditId !== journey.banditId);
+      state.bandits = state.bandits.filter((candidate) => candidate.teamId !== journey.teamId || candidate.banditId !== journey.banditId);
       state.bandits.push(journey);
       break;
     }

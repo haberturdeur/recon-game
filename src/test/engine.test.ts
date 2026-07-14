@@ -14,44 +14,55 @@ async function createEngine(configChanges: Partial<GameConfig> = {}, campNodeId 
   return { engine, events };
 }
 
+test("default teams use the six configured Czech colors",()=>{
+  assert.deepEqual(exampleTeams().map(team=>[team.id,team.color,team.displayName]),[
+    ["cervena","#dc2626","Červený tým"],
+    ["zluta","#eab308","Žlutý tým"],
+    ["modra","#2563eb","Modrý tým"],
+    ["zelena","#16a34a","Zelený tým"],
+    ["oranzova","#ea580c","Oranžový tým"],
+    ["fialova","#9333ea","Fialový tým"],
+  ]);
+});
+
 test("patrol is locked, priced for its closed route, discovers camp, and reports on return", async () => {
   const { engine } = await createEngine({ banditCount: 0 });
   await engine.start();
-  const mission = await engine.dispatchPatrol("modry", "patrol-modry-1", ["E2"]);
+  const mission = await engine.dispatchPatrol("modra", "patrol-modra-1", ["E2"]);
 
   assert.deepEqual(mission.routeNodeIds, ["C", "E1", "E2", "E1", "C"]);
   assert.equal(mission.travelCost, 8);
-  assert.equal(engine.teamView("modry").units.find((unit) => unit.id === "patrol-modry-1")?.status, "mission");
+  assert.equal(engine.teamView("modra").units.find((unit) => unit.id === "patrol-modra-1")?.status, "mission");
 
   const campArrival=mission.segments.find(segment=>segment.toNodeId==="E2")!.endMinute;
   await engine.tick(campArrival-engine.state.simMinute);
   assert.equal(engine.state.discoveries.length, 1);
-  assert.equal(engine.teamView("modry").reports.length, 0, "mobile discovery stays buffered");
+  assert.equal(engine.teamView("modra").reports.length, 0, "mobile discovery stays buffered");
 
   await engine.tick(mission.endsAtMinute-engine.state.simMinute);
-  assert.equal(engine.teamView("modry").units.find((unit) => unit.id === "patrol-modry-1")?.status, "available");
-  assert.match(engine.teamView("modry").reports[0]?.bodyCs ?? "", /nalezeno hledané ležení/);
+  assert.equal(engine.teamView("modra").units.find((unit) => unit.id === "patrol-modra-1")?.status, "available");
+  assert.match(engine.teamView("modra").reports[0]?.bodyCs ?? "", /nalezeno hledané ležení/);
 });
 
 test("scout enforces tier stay limit and produces a negative debrief", async () => {
   const { engine } = await createEngine({ banditCount: 0 }, "W2");
   await engine.start();
-  await assert.rejects(() => engine.dispatchScout("modry", "scout-modry-1", "E1", 121), /tier limit/);
-  const mission = await engine.dispatchScout("modry", "scout-modry-1", "E1", 60);
+  await assert.rejects(() => engine.dispatchScout("modra", "scout-modra-1", "E1", 121), /tier limit/);
+  const mission = await engine.dispatchScout("modra", "scout-modra-1", "E1", 60);
   await engine.tick(mission.endsAtMinute - engine.state.simMinute);
-  const report = engine.teamView("modry").reports.at(-1);
+  const report = engine.teamView("modra").reports.at(-1);
   assert.match(report?.bodyCs ?? "", /nebylo nic podezřelého/);
 });
 
 test("scout observes nothing while travelling and starts observing on site",async()=>{
   const config=structuredClone(defaultConfig); config.banditCount=0;
-  const teams=exampleTeams(); const blue=teams.find(team=>team.id==="modry")!;
+  const teams=exampleTeams(); const blue=teams.find(team=>team.id==="modra")!;
   blue.detectionCurves.scoutTravel=[{distanceKm:0,probabilityPerHour:1},{distanceKm:100,probabilityPerHour:1}];
   blue.detectionCurves.scout=[{distanceKm:0,probabilityPerHour:1},{distanceKm:100,probabilityPerHour:1}];
   const engine=await MatchEngine.create({id:"scout-detection-mode",seed:"seed",map:syntheticMap,config,teams,campNodeId:"W2"},async()=>undefined);
   await engine.start();
-  const mission=await engine.dispatchScout("modry","scout-modry-1","N1",60);
-  engine.state.bandits.push({banditId:"test-bandit",index:0,destinationNodeId:"C",routeNodeIds:["C"],segments:[{fromNodeId:"C",toNodeId:"C",startMinute:engine.state.simMinute,endMinute:mission.endsAtMinute+100,mode:"pause"}],startsAtMinute:engine.state.simMinute,endsAtMinute:mission.endsAtMinute+100});
+  const mission=await engine.dispatchScout("modra","scout-modra-1","N1",60);
+  engine.state.bandits.push({teamId:"modra",banditId:"test-bandit",index:0,destinationNodeId:"C",routeNodeIds:["C"],segments:[{fromNodeId:"C",toNodeId:"C",startMinute:engine.state.simMinute,endMinute:mission.endsAtMinute+100,mode:"pause"}],startsAtMinute:engine.state.simMinute,endsAtMinute:mission.endsAtMinute+100});
   const arrival=mission.segments.find(segment=>segment.mode==="site")!.startMinute;
   await engine.tick(arrival-engine.state.simMinute);
   const observations=()=>engine.state.missions.find(candidate=>candidate.id===mission.id)!.bufferedObservations;
@@ -63,32 +74,32 @@ test("scout observes nothing while travelling and starts observing on site",asyn
 test("scout cannot discover a camp that it only passes during its journey",async()=>{
   const {engine}=await createEngine({banditCount:0},"E1");
   await engine.start();
-  const mission=await engine.dispatchScout("modry","scout-modry-1","E2",1);
+  const mission=await engine.dispatchScout("modra","scout-modra-1","E2",1);
   await engine.tick(mission.endsAtMinute-engine.state.simMinute);
   assert.equal(engine.state.discoveries.length,0);
-  assert.match(engine.teamView("modry").reports.at(-1)?.bodyCs??"",/nebylo nic podezřelého/);
+  assert.match(engine.teamView("modra").reports.at(-1)?.bodyCs??"",/nebylo nic podezřelého/);
 });
 
 test("construction respects road deployment range and activates an outpost before builder return", async () => {
   const { engine } = await createEngine({ banditCount: 0, baseDeploymentKm: 25 }, "W2");
   await engine.start();
-  await assert.rejects(() => engine.dispatchConstruction("modry", "builder-modry-1", "E2"), /deployment range/);
-  const mission = await engine.dispatchConstruction("modry", "builder-modry-1", "E1");
+  await assert.rejects(() => engine.dispatchConstruction("modra", "builder-modra-1", "E2"), /deployment range/);
+  const mission = await engine.dispatchConstruction("modra", "builder-modra-1", "E1");
   const build = mission.segments.find((segment) => segment.mode === "build")!;
   await engine.tick(build.endMinute - engine.state.simMinute);
-  assert.ok(engine.teamView("modry").stations.some((station) => station.id === mission.outpostId));
-  assert.equal(engine.teamView("modry").units.find((unit) => unit.id === "builder-modry-1")?.status, "mission");
+  assert.ok(engine.teamView("modra").stations.some((station) => station.id === mission.outpostId));
+  assert.equal(engine.teamView("modra").units.find((unit) => unit.id === "builder-modra-1")?.status, "mission");
   await engine.tick(mission.endsAtMinute - engine.state.simMinute);
-  assert.equal(engine.teamView("modry").units.find((unit) => unit.id === "builder-modry-1")?.status, "available");
+  assert.equal(engine.teamView("modra").units.find((unit) => unit.id === "builder-modra-1")?.status, "available");
 });
 
 test("team projections do not expose other teams, bandits, camp, or buffered observations", async () => {
   const { engine } = await createEngine({ banditCount: 0 });
   await engine.start();
-  await engine.dispatchPatrol("cerveny", "patrol-cerveny-1", ["E2"]);
-  const blue = engine.teamView("modry");
-  assert.equal(blue.units.some((unit) => unit.teamId === "cerveny"), false);
-  assert.equal(blue.missions.some((mission) => mission.teamId === "cerveny"), false);
+  await engine.dispatchPatrol("cervena", "patrol-cervena-1", ["E2"]);
+  const blue = engine.teamView("modra");
+  assert.equal(blue.units.some((unit) => unit.teamId === "cervena"), false);
+  assert.equal(blue.missions.some((mission) => mission.teamId === "cervena"), false);
   assert.equal("campNodeId" in blue, false);
   assert.equal("bandits" in blue, false);
   assert.equal("earliestDiscoveryMinute" in blue, false);
@@ -104,7 +115,7 @@ test("team reports strip structured coordinates", async () => {
   const engine = await MatchEngine.create({id:"privacy",seed:"seed",map:syntheticMap,config,teams,campNodeId:"E2"},async event=>{events.push(event);});
   await engine.start();
   await engine.tick(1);
-  const report = engine.teamView("modry").reports[0];
+  const report = engine.teamView("modra").reports[0];
   assert.ok(report);
   assert.deepEqual(Object.keys(report.structured), ["kind"]);
 });
@@ -113,18 +124,66 @@ test("a configured share of bandits starts partway through its first journey",as
   const {engine}=await createEngine({banditCount:6,banditInitialActiveFraction:.5});
   await engine.start();
   const now=engine.state.simMinute;
-  const alreadyTravelling=engine.state.bandits.filter(journey=>journey.startsAtMinute<now);
-  const awaitingDeparture=engine.state.bandits.filter(journey=>journey.startsAtMinute>now);
+  const blueJourneys=engine.state.bandits.filter(journey=>journey.teamId==="modra");
+  const redJourneys=engine.state.bandits.filter(journey=>journey.teamId==="cervena");
+  const alreadyTravelling=blueJourneys.filter(journey=>journey.startsAtMinute<now);
+  const awaitingDeparture=blueJourneys.filter(journey=>journey.startsAtMinute>now);
+  assert.equal(engine.state.bandits.length,36);
+  assert.deepEqual(blueJourneys.map(journey=>[journey.destinationNodeId,journey.startsAtMinute]),redJourneys.map(journey=>[journey.destinationNodeId,journey.startsAtMinute]));
   assert.equal(alreadyTravelling.length,3);
   assert.equal(awaitingDeparture.length,3);
   assert.ok(alreadyTravelling.every(journey=>journey.endsAtMinute>now&&journey.segments.some(segment=>segment.startMinute<=now&&segment.endMinute>=now)));
   assert.deepEqual(awaitingDeparture.map(journey=>journey.startsAtMinute-now),[20,40,60]);
 });
 
+test("an active bait redirects the next scheduled bandit once and is replayable",async()=>{
+  const {engine,events}=await createEngine({banditCount:2,banditInitialActiveFraction:0,constructionMinutes:0});
+  await engine.start();
+  const originalBlue=engine.state.bandits.find(journey=>journey.teamId==="modra"&&journey.banditId==="bandit-1")!;
+  const matchingRed=engine.state.bandits.find(journey=>journey.teamId==="cervena"&&journey.banditId==="bandit-1")!;
+  assert.equal(originalBlue.destinationNodeId,matchingRed.destinationNodeId);
+  assert.deepEqual(originalBlue.routeNodeIds,matchingRed.routeNodeIds);
+  const mission=await engine.dispatchBait("modra","builder-modra-1","C");
+  assert.equal(engine.quoteBait("cervena","builder-cervena-1","C").travelCost,0);
+  await engine.tick(1);
+
+  const bait=engine.state.baits.find(candidate=>candidate.id===mission.baitId)!;
+  const redirected=engine.state.bandits.find(journey=>journey.teamId==="modra"&&journey.banditId==="bandit-1")!;
+  const untouched=engine.state.bandits.find(journey=>journey.teamId==="cervena"&&journey.banditId==="bandit-1")!;
+  assert.equal(bait.status,"consumed");
+  assert.equal(redirected.destinationNodeId,"C");
+  assert.equal(redirected.baitId,bait.id);
+  assert.equal(untouched.destinationNodeId,matchingRed.destinationNodeId);
+  assert.equal(untouched.baitId,undefined);
+  assert.deepEqual(replayEvents(events),engine.state);
+});
+
+test("a logical bandit waits for every team copy before starting its next journey",async()=>{
+  const {engine}=await createEngine({banditCount:1,banditInitialActiveFraction:0,banditRestMinutes:[30,30]});
+  await engine.start();
+  const now=engine.state.simMinute;
+  const blue=engine.state.bandits.find(journey=>journey.teamId==="modra")!;
+  const red=engine.state.bandits.find(journey=>journey.teamId==="cervena")!;
+  for (const journey of engine.state.bandits) journey.endsAtMinute=now+1;
+  red.endsAtMinute=now+3;
+
+  await engine.tick(1);
+  assert.ok(engine.state.bandits.every(journey=>journey.index===0),"the first returning copy must wait");
+  await engine.tick(2);
+  const nextBlue=engine.state.bandits.find(journey=>journey.teamId==="modra")!;
+  const nextRed=engine.state.bandits.find(journey=>journey.teamId==="cervena")!;
+  assert.equal(nextBlue.index,1);
+  assert.equal(nextRed.index,1);
+  assert.equal(nextBlue.startsAtMinute,now+33);
+  assert.equal(nextRed.startsAtMinute,nextBlue.startsAtMinute);
+  assert.equal(nextBlue.destinationNodeId,nextRed.destinationNodeId);
+  assert.deepEqual(nextBlue.routeNodeIds,nextRed.routeNodeIds);
+});
+
 test("domain events replay into the same durable state", async () => {
   const { engine, events } = await createEngine({ banditCount: 0 });
   await engine.start();
-  const mission = await engine.dispatchScout("modry", "scout-modry-1", "N1", 0);
+  const mission = await engine.dispatchScout("modra", "scout-modra-1", "N1", 0);
   await engine.tick(mission.endsAtMinute - engine.state.simMinute);
   const replayed = replayEvents(events);
   assert.deepEqual(replayed, engine.state);

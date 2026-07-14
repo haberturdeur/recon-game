@@ -30,4 +30,5 @@ test("player simulator compares deterministic policies on identical camp trials"
   assert.equal(unlimited.length,4);
   assert.ok(unlimited.every(summary=>summary.averageCoinsSpent>0&&summary.averageCoinsRemaining===null));
   assert.ok(first.summaries.some(summary=>summary.policy==="intelligence"&&summary.averageBanditReportsUsed>0));
+  assert.ok(first.summaries.some(summary=>summary.policy==="intelligence"&&summary.averageBaitsBuilt>0));
 });

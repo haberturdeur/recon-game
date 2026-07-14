@@ -30,7 +30,7 @@ test("large synthetic map can start a populated deterministic match", async () =
   }, async event => { events.push(event); });
 
   await engine.start();
-  assert.equal(engine.state.bandits.length, defaultConfig.banditCount);
+  assert.equal(engine.state.bandits.length,defaultConfig.banditCount*engine.state.teams.length);
   assert.ok(engine.state.bandits.every((journey) => journey.routeNodeIds.length > 2));
   assert.ok(events.length >= defaultConfig.banditCount + 2);
 });

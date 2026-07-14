@@ -1,7 +1,7 @@
 export type MatchPhase = "draft" | "running" | "paused" | "ended" | "revealed";
 export type UnitType = "scout" | "patrol" | "builder";
 export type UnitStatus = "available" | "mission" | "recruiting";
-export type MissionType = "scout" | "patrol" | "construction" | "transfer";
+export type MissionType = "scout" | "patrol" | "construction" | "bait" | "transfer";
 export type ReportStatus = "new" | "read" | "delivered";
 export type SourceType = "base" | "outpost" | "scout" | "scoutTravel" | "patrol";
 
@@ -114,6 +114,15 @@ export interface Station {
   activeAtMinute: number;
 }
 
+export interface Bait {
+  id: string;
+  teamId: string;
+  nodeId: string;
+  activeAtMinute: number;
+  status: "active" | "consumed";
+  consumedAtMinute?: number;
+}
+
 export interface TrajectorySegment {
   fromNodeId: string;
   toNodeId: string;
@@ -145,9 +154,11 @@ export interface Mission {
   status: "active" | "completed" | "cancelled";
   bufferedObservations: BufferedObservation[];
   outpostId?: string;
+  baitId?: string;
 }
 
 export interface BanditJourney {
+  teamId: string;
   banditId: string;
   index: number;
   destinationNodeId: string;
@@ -155,6 +166,7 @@ export interface BanditJourney {
   segments: TrajectorySegment[];
   startsAtMinute: number;
   endsAtMinute: number;
+  baitId?: string;
 }
 
 export interface Report {
@@ -185,6 +197,7 @@ export interface MatchState {
   teams: TeamConfig[];
   campNodeId: string;
   stations: Station[];
+  baits: Bait[];
   units: Unit[];
   missions: Mission[];
   bandits: BanditJourney[];
@@ -209,6 +222,8 @@ export type DomainEventType =
   | "mission.completed"
   | "mission.cancelled"
   | "outpost.activated"
+  | "bait.activated"
+  | "bait.assigned"
   | "unit.recruitmentStarted"
   | "unit.recruited"
   | "bandit.journeyStarted"
@@ -237,6 +252,7 @@ export interface TeamView {
   map: RoadMap;
   team: TeamConfig;
   stations: Station[];
+  baits: Bait[];
   units: Unit[];
   missions: Mission[];
   reports: Report[];

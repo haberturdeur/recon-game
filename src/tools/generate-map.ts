@@ -25,7 +25,7 @@ const map=generateOrganicMap({
   name:args.get("name") ?? "Generovaná krajina",
   widthKm:numberArgument("width",400),
   heightKm:numberArgument("height",400),
-  gridSize:numberArgument("grid",101),
+  gridSize:numberArgument("grid",301),
   poiCount:numberArgument("pois",500),
   centerDensityBias:numberArgument("center-density-bias",2.2),
   thirdConnectionRatio:numberArgument("third-connection-ratio",0.35),
