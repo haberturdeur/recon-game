@@ -267,12 +267,17 @@ export function mapAttributionHtml(map: RoadMap): string {
   return map.source ? `<a href="${map.source.licenseUrl}" target="_blank" rel="noreferrer">${map.source.attribution}</a> — ODbL` : "";
 }
 
-export function enableMapNavigation(container: HTMLElement, options: { pinchZoom?: boolean } = {}): void {
+export function enableMapNavigation(container: HTMLElement): void {
   const svg=container.querySelector<SVGSVGElement>("svg.map");
   if (!svg || svg.dataset.navigationEnabled) return;
   svg.dataset.navigationEnabled="true";
-  let view=svg.viewBox.baseVal;
-  const initialViewWidth=view.width;
+  type ScreenPoint = {x:number;y:number};
+  const pointers=new Map<number,ScreenPoint>();
+  const initialViewWidth=svg.viewBox.baseVal.width;
+  const currentView=()=>{
+    const view=svg.viewBox.baseVal;
+    return {x:view.x,y:view.y,width:view.width,height:view.height};
+  };
   const setView=(x:number,y:number,width:number,height:number)=>{
     svg.setAttribute("viewBox",`${x} ${y} ${width} ${height}`);
     svg.style.setProperty("--map-marker-scale",String(Math.max(1,width/(initialViewWidth*1.15))));
@@ -280,75 +285,62 @@ export function enableMapNavigation(container: HTMLElement, options: { pinchZoom
   svg.addEventListener("wheel",event=>{
     event.preventDefault();
     const rect=svg.getBoundingClientRect();
+    const view=currentView();
     const factor=event.deltaY<0?0.82:1.22;
     const px=(event.clientX-rect.left)/rect.width;
     const py=(event.clientY-rect.top)/rect.height;
     const width=view.width*factor;
     const height=view.height*factor;
     setView(view.x+(view.width-width)*px,view.y+(view.height-height)*py,width,height);
-    view=svg.viewBox.baseVal;
   },{passive:false});
-  let lastPoint:{x:number;y:number}|undefined;
   let dragged=false;
-  const pointers=new Map<number,{x:number;y:number}>();
-  let pinch:{distance:number;worldX:number;worldY:number;width:number;height:number}|undefined;
-  const pinchState=()=>{
-    const points=[...pointers.values()];
-    if (points.length<2) return undefined;
-    const [a,b]=points;
-    const rect=svg.getBoundingClientRect();
-    const centerX=(a!.x+b!.x)/2;
-    const centerY=(a!.y+b!.y)/2;
-    return {
-      distance:Math.hypot(a!.x-b!.x,a!.y-b!.y),
-      worldX:view.x+(centerX-rect.left)/rect.width*view.width,
-      worldY:view.y+(centerY-rect.top)/rect.height*view.height,
-      width:view.width,height:view.height,
-    };
-  };
   svg.addEventListener("pointerdown",event=>{
     pointers.set(event.pointerId,{x:event.clientX,y:event.clientY});
-    lastPoint={x:event.clientX,y:event.clientY};dragged=false;svg.setPointerCapture(event.pointerId);
-    if (options.pinchZoom&&pointers.size===2) pinch=pinchState();
+    if (pointers.size===1) dragged=false;
+    if (pointers.size>1) dragged=true;
+    svg.setPointerCapture(event.pointerId);
   });
   svg.addEventListener("pointermove",event=>{
-    if (!svg.hasPointerCapture(event.pointerId)) return;
-    pointers.set(event.pointerId,{x:event.clientX,y:event.clientY});
+    const previous=pointers.get(event.pointerId);
+    if (!previous || !svg.hasPointerCapture(event.pointerId)) return;
     const rect=svg.getBoundingClientRect();
-    if (options.pinchZoom&&pinch&&pointers.size>=2) {
-      const points=[...pointers.values()];
-      const [a,b]=points;
-      const distance=Math.max(1,Math.hypot(a!.x-b!.x,a!.y-b!.y));
-      const scale=pinch.distance/distance;
-      const width=pinch.width*scale;
-      const height=pinch.height*scale;
-      const centerX=(a!.x+b!.x)/2;
-      const centerY=(a!.y+b!.y)/2;
-      setView(pinch.worldX-(centerX-rect.left)/rect.width*width,pinch.worldY-(centerY-rect.top)/rect.height*height,width,height);
-      view=svg.viewBox.baseVal;
-      dragged=true;
-      return;
+    const view=currentView();
+    const next={x:event.clientX,y:event.clientY};
+    if (pointers.size===1) {
+      const dx=(next.x-previous.x)/rect.width*view.width;
+      const dy=(next.y-previous.y)/rect.height*view.height;
+      if (Math.abs(dx)+Math.abs(dy)>view.width/1000) dragged=true;
+      setView(view.x-dx,view.y-dy,view.width,view.height);
+    } else {
+      const before=[...pointers.values()].slice(0,2) as [ScreenPoint,ScreenPoint];
+      pointers.set(event.pointerId,next);
+      const after=[...pointers.values()].slice(0,2) as [ScreenPoint,ScreenPoint];
+      const oldDistance=Math.hypot(before[1].x-before[0].x,before[1].y-before[0].y);
+      const newDistance=Math.hypot(after[1].x-after[0].x,after[1].y-after[0].y);
+      if (oldDistance>0&&newDistance>0) {
+        const oldCenter={x:(before[0].x+before[1].x)/2,y:(before[0].y+before[1].y)/2};
+        const newCenter={x:(after[0].x+after[1].x)/2,y:(after[0].y+after[1].y)/2};
+        const factor=Math.max(.5,Math.min(2,oldDistance/newDistance));
+        const oldPx=(oldCenter.x-rect.left)/rect.width;
+        const oldPy=(oldCenter.y-rect.top)/rect.height;
+        const newPx=(newCenter.x-rect.left)/rect.width;
+        const newPy=(newCenter.y-rect.top)/rect.height;
+        const width=view.width*factor;
+        const height=view.height*factor;
+        const anchorX=view.x+view.width*oldPx;
+        const anchorY=view.y+view.height*oldPy;
+        setView(anchorX-width*newPx,anchorY-height*newPy,width,height);
+      }
     }
-    if (!lastPoint) return;
-    const dx=(event.clientX-lastPoint.x)/rect.width*view.width;
-    const dy=(event.clientY-lastPoint.y)/rect.height*view.height;
-    if (Math.abs(dx)+Math.abs(dy)>view.width/1000) dragged=true;
-    setView(view.x-dx,view.y-dy,view.width,view.height);
-    view=svg.viewBox.baseVal;
-    lastPoint={x:event.clientX,y:event.clientY};
+    pointers.set(event.pointerId,next);
   });
-  svg.addEventListener("pointerup",event=>{
+  const finishPointer=(event:PointerEvent)=>{
     if (dragged) { container.dataset.suppressMapClick="true"; setTimeout(()=>delete container.dataset.suppressMapClick,0); }
     pointers.delete(event.pointerId);
-    pinch=undefined;
-    lastPoint=[...pointers.values()].at(-1);
     if (svg.hasPointerCapture(event.pointerId)) svg.releasePointerCapture(event.pointerId);
-  });
-  svg.addEventListener("pointercancel",event=>{
-    pointers.delete(event.pointerId);
-    pinch=undefined;
-    lastPoint=[...pointers.values()].at(-1);
-  });
+  };
+  svg.addEventListener("pointerup",finishPointer);
+  svg.addEventListener("pointercancel",finishPointer);
 }
 
 export type OrganizerContext = { teamId: string };

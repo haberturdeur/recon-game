@@ -168,13 +168,16 @@ function patch(payload: TeamPayload) {
   document.querySelector("#patrol-waypoints")!.textContent = patrolWaypoints.join(" → ") || "žádné";
 
   const activeRoutes = teamMissionRoutes(state);
-  const mapSignature = JSON.stringify({map:state.map.id,stations:state.stations.map(station=>[station.id,station.nodeId]),baits:state.baits.map(bait=>[bait.id,bait.nodeId,bait.status]),selectedNode});
+  const mapSignature = JSON.stringify({map:state.map.id,stations:state.stations.map(station=>[station.id,station.nodeId]),baits:state.baits.map(bait=>[bait.id,bait.nodeId,bait.status])});
+  const mapContainer=document.querySelector<HTMLDivElement>("#team-map")!;
   if (mapSignature !== lastMapSignature) {
-    document.querySelector<HTMLDivElement>("#team-map")!.innerHTML = mapSvg({map:state.map,stations:state.stations,teams:[state.team],baits:state.baits,routes:activeRoutes,selectedNode});
+    mapContainer.innerHTML = mapSvg({map:state.map,stations:state.stations,teams:[state.team],baits:state.baits,routes:activeRoutes,selectedNode});
     lastMapSignature = mapSignature;
     teamRouteSignature=JSON.stringify(activeRoutes.map(route=>[route.id,route.color,route.nodeIds]));
-    enableMapNavigation(document.querySelector<HTMLDivElement>("#team-map")!, { pinchZoom:true });
+    enableMapNavigation(mapContainer);
   } else patchTeamRouteLayer(state);
+  mapContainer.querySelectorAll<SVGElement>("[data-node].selected").forEach(node=>node.classList.remove("selected"));
+  [...mapContainer.querySelectorAll<SVGElement>("[data-node]")].find(node=>node.dataset.node===selectedNode)?.classList.add("selected");
   document.querySelector<HTMLElement>("#map-attribution")!.innerHTML=mapAttributionHtml(state.map);
   renderTeamMissionList(state);
 
@@ -224,7 +227,6 @@ document.querySelector("#team-map")!.addEventListener("click", event => {
       return distance<best.distance?{id:candidate.id,distance}:best;
     },{id:last.state.map.nodes[0]!.id,distance:Infinity}).id;
   }
-  lastMapSignature = "";
   if (last) patch(last);
 });
 document.querySelector("#reports")!.addEventListener("click", event => {
