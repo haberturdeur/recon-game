@@ -192,5 +192,8 @@ npm start
 
 Once imported, the game needs no internet connection. The admin and team pages
 show the road, forest, water, river, and built-area layers beneath the game grid
-and live overlays. Use the mouse wheel to zoom and drag to pan. OSM attribution
-is displayed under every OSM-backed map.
+and live overlays. Use the mouse wheel or a two-finger pinch to zoom and drag to
+pan. OSM attribution is displayed under every OSM-backed map.
+
+Before changing either web interface, read the shared [UI rules](docs/ui-rules.md)
+for spacing, responsive behavior, and map-interaction requirements.
