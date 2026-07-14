@@ -34,6 +34,9 @@ These rules apply to the admin and team web interfaces. Read them before changin
   must remain available for selecting or positioning a map point.
 - Zoom should stay anchored under the wheel cursor or pinch midpoint rather than
   jumping toward the SVG origin.
+- Do not replace the whole map SVG for a selection-only change. Update the
+  affected node classes or overlay layer in place so the current pan and zoom
+  viewport is preserved.
 
 ## Responsive behavior
 
