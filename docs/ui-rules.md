@@ -45,3 +45,6 @@ These rules apply to the admin and team web interfaces. Read them before changin
 - Mobile media queries should change only what the smaller viewport requires,
   such as map height or column count. Keep shared spacing and interaction rules
   unchanged.
+- On phones, the team navbar is one continuous rounded bar with an equal small
+  inset from the viewport on every side. Its order and status menu toggles stay
+  inside that bar at opposite ends and use the same button styling.

@@ -21,7 +21,8 @@ const teamStyles = String.raw`
 .team-map svg.map { display:block; width:100%; height:100%; min-height:0; border:0; border-radius:0; }
 .team-topbar { right:auto; max-width:calc(100vw - 5rem); }
 .team-topbar h1 { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.team-status-toggle { position:absolute; z-index:20; top:.75rem; right:.75rem; box-shadow:0 3px 14px #29251d55; }
+.team-topbar #story-time { display:inline-flex; align-self:center; align-items:center; justify-content:center; line-height:1; white-space:nowrap; }
+.team-status-toggle { position:fixed; z-index:20; top:.75rem; right:.75rem; box-shadow:0 3px 14px #29251d55; }
 .team-sidebar .admin-panel-content { display:grid; gap:.75rem; }
 .team-sidebar .team-order-card { min-width:0; padding:.85rem 1rem 1rem; border:0; border-radius:0; background:transparent; box-shadow:none; }
 .team-sidebar .team-order-card button,.team-sidebar select,.team-sidebar input { width:100%; min-height:44px; }
@@ -36,11 +37,11 @@ const teamStyles = String.raw`
 .team-baits p { margin:.35rem 0; }
 .team-app button:focus-visible,.team-app select:focus-visible,.team-app input:focus-visible,.team-app summary:focus-visible,.team-app a:focus-visible { outline:3px solid #d18c18; outline-offset:2px; }
 @media (max-width:600px) {
-  .team-topbar { top:.4rem; left:.4rem; max-width:calc(100vw - 4.8rem); padding:.55rem; gap:.4rem; }
+  .team-topbar { top:.4rem; left:.4rem; right:.4rem; width:auto; max-width:none; padding:.55rem; gap:.4rem; }
   .team-topbar h1 { display:block; min-width:0; max-width:8rem; font-size:.95rem; }
   .team-topbar .status { padding:.18rem .4rem; white-space:nowrap; }
-  .team-topbar #story-time { white-space:nowrap; font-size:.82rem; }
-  .team-status-toggle { top:.4rem; right:.4rem; }
+  .team-topbar #story-time { min-height:calc(2.05rem + 2px); font-size:.82rem; transform:translateY(-.5px); }
+  .team-status-toggle { position:static; margin-left:auto; box-shadow:none; }
   .team-sidebar .admin-panel-content { padding:.7rem .8rem .85rem; }
   .team-sidebar .report .actions { display:grid; grid-template-columns:1fr; }
   .team-sidebar .report .actions button { width:100%; min-height:44px; }
@@ -62,8 +63,7 @@ app.className = "team-app";
 
 app.innerHTML = `<div class="team-shell">
 <div id="team-map" class="team-map"></div>
-<header class="admin-topbar team-topbar"><button id="toggle-order-panels" class="panel-toggle secondary" aria-controls="team-order-sidebar" aria-expanded="true" title="Skrýt nebo zobrazit rozkazy">☰</button><h1 id="team-name"></h1><span id="phase" class="status"></span><strong id="story-time"></strong></header>
-<button id="toggle-status-panels" class="panel-toggle secondary team-status-toggle" aria-controls="team-status-sidebar" aria-expanded="true" title="Skrýt nebo zobrazit stav týmu">▤</button>
+<header class="admin-topbar team-topbar"><button id="toggle-order-panels" class="panel-toggle secondary" aria-controls="team-order-sidebar" aria-expanded="true" title="Skrýt nebo zobrazit rozkazy">☰</button><h1 id="team-name"></h1><span id="phase" class="status"></span><strong id="story-time"></strong><button id="toggle-status-panels" class="panel-toggle secondary team-status-toggle" aria-controls="team-status-sidebar" aria-expanded="true" title="Skrýt nebo zobrazit stav týmu">☰</button></header>
 <div id="error" class="error admin-error" role="alert" aria-live="polite"></div>
 <aside id="team-order-sidebar" class="admin-sidebar admin-play-sidebar team-sidebar" aria-label="Rozkazy týmu">
 <details class="admin-panel" open><summary>Cíl rozkazu — <strong id="selected-node">nic</strong></summary><div class="admin-panel-content"><p class="muted team-map-help">Klepnutím vyberte nejbližší bod cesty. Kolečkem nebo gestem mapu přibližte, tažením posuňte.</p></div></details>
