@@ -1,5 +1,6 @@
-import { api, enableMapNavigation, mapAttributionHtml, mapSvg, phaseCs, storyTime, unitStatusCs, unitTypeCs, type OrganizerContext, type TeamPayload } from "./shared.js";
+import { api, enableMapNavigation, highlightMapRoute, mapAttributionHtml, mapSvg, missionTypeCs, phaseCs, routesSvg, storyTime, syncMissionRouteList, unitStatusCs, unitTypeCs, type MapRoute, type OrganizerContext, type TeamPayload } from "./shared.js";
 import { createRequestId } from "./request-id.js";
+import type { Mission, TeamView } from "../domain/types.js";
 
 declare global { var RECON_CONTEXT: OrganizerContext; }
 const teamId = globalThis.RECON_CONTEXT.teamId;
@@ -9,10 +10,13 @@ let selectedNode = "";
 let patrolWaypoints: string[] = [];
 let lastMapSignature = "";
 let submittingOrder = false;
+const hiddenMissionRouteIds=new Set<string>();
+let teamRouteSignature="";
+let highlightedMissionRoute="";
 
 app.innerHTML = `<header><h1 id="team-name"></h1><span id="phase" class="status"></span><strong id="story-time"></strong></header>
 <main><div id="error" class="error"></div>
-<section class="card"><h2>Mapa pro zadávání rozkazů</h2><p class="muted">Klepnutím vyberte nejbližší bod cesty. Kolečkem nebo gestem mapu přibližte, tažením posuňte. Vybráno: <strong id="selected-node">nic</strong></p><div id="team-map"></div><small id="map-attribution" class="muted"></small></section>
+<section class="card"><h2>Mapa pro zadávání rozkazů</h2><p class="muted">Klepnutím vyberte nejbližší bod cesty. Kolečkem nebo gestem mapu přibližte, tažením posuňte. Vybráno: <strong id="selected-node">nic</strong></p><div id="team-map"></div><small id="map-attribution" class="muted"></small><h3>Trasy aktivních jednotek</h3><div id="missions" class="mission-route-list"></div></section>
 <div class="grid">
 <section class="card team-order-card"><h2>Průzkumník</h2><label>Jednotka<select id="scout-unit"></select></label><label>Doba na místě (minut)<input id="scout-stay" type="number" min="0" value="60"></label><button id="send-scout">Zobrazit a potvrdit rozkaz</button></section>
 <section class="card team-order-card"><h2>Patrola</h2><label>Jednotka<select id="patrol-unit"></select></label><p>Body: <span id="patrol-waypoints">žádné</span></p><div class="actions"><button class="secondary" id="add-waypoint">Přidat vybraný bod</button><button id="send-patrol">Zobrazit a potvrdit rozkaz</button></div></section>
@@ -36,6 +40,44 @@ function syncOptions(selectId: string, options: Array<{value:string;label:string
   select.replaceChildren(...options.map(option => new Option(option.label, option.value)));
   if (options.some(option=>option.value===previous)) select.value = previous;
   select.dataset.signature = signature;
+}
+
+function activeMissions(state:TeamView):Mission[] {
+  return state.missions.filter(mission=>mission.status==="active");
+}
+
+function teamMissionRoutes(state:TeamView):MapRoute[] {
+  return activeMissions(state).filter(mission=>!hiddenMissionRouteIds.has(mission.id)).map(mission=>({
+    id:mission.id,nodeIds:mission.routeNodeIds,color:state.team.color,label:`${mission.unitId} — ${missionTypeCs(mission.type)}`,
+  }));
+}
+
+function patchTeamRouteLayer(state:TeamView,force=false):void {
+  const routes=teamMissionRoutes(state);
+  const signature=JSON.stringify(routes.map(route=>[route.id,route.color,route.nodeIds]));
+  if (!force&&signature===teamRouteSignature) return;
+  const container=document.querySelector<HTMLDivElement>("#team-map")!;
+  const layer=container.querySelector<SVGGElement>("[data-map-layer=routes]");
+  if (layer) layer.innerHTML=routesSvg(state.map,routes);
+  teamRouteSignature=signature;
+  if (highlightedMissionRoute) highlightMapRoute(container,highlightedMissionRoute,true);
+}
+
+function renderTeamMissionList(state:TeamView):void {
+  for (const id of hiddenMissionRouteIds) if (!state.missions.some(mission=>mission.id===id&&mission.status==="active")) hiddenMissionRouteIds.delete(id);
+  syncMissionRouteList({
+    container:document.querySelector<HTMLElement>("#missions")!,missions:activeMissions(state),simMinute:state.simMinute,hiddenMissionIds:hiddenMissionRouteIds,
+    labelFor:mission=>`${mission.unitId} · ${missionTypeCs(mission.type)}`,
+    colorFor:()=>state.team.color,
+    onVisibilityChange:(missionId,visible)=>{
+      if (visible) hiddenMissionRouteIds.delete(missionId); else hiddenMissionRouteIds.add(missionId);
+      if (last) { patchTeamRouteLayer(last.state,true); renderTeamMissionList(last.state); }
+    },
+    onHighlight:(missionId,highlighted)=>{
+      highlightedMissionRoute=highlighted?missionId:"";
+      highlightMapRoute(document.querySelector<HTMLElement>("#team-map")!,missionId,highlighted);
+    },
+  });
 }
 
 async function order(payload: Record<string, unknown>) {
@@ -72,14 +114,16 @@ function patch(payload: TeamPayload) {
   document.querySelector("#selected-node")!.textContent = selectedNode || "nic";
   document.querySelector("#patrol-waypoints")!.textContent = patrolWaypoints.join(" → ") || "žádné";
 
-  const activeRoutes = state.missions.filter(mission=>mission.status==="active").map(mission=>mission.routeNodeIds);
-  const mapSignature = JSON.stringify({stations:state.stations.map(station=>[station.id,station.nodeId]),baits:state.baits.map(bait=>[bait.id,bait.nodeId,bait.status]),routes:activeRoutes,selectedNode});
+  const activeRoutes = teamMissionRoutes(state);
+  const mapSignature = JSON.stringify({map:state.map.id,stations:state.stations.map(station=>[station.id,station.nodeId]),baits:state.baits.map(bait=>[bait.id,bait.nodeId,bait.status]),selectedNode});
   if (mapSignature !== lastMapSignature) {
-    document.querySelector<HTMLDivElement>("#team-map")!.innerHTML = mapSvg({map:state.map,stations:state.stations,baits:state.baits,routes:activeRoutes,selectedNode});
+    document.querySelector<HTMLDivElement>("#team-map")!.innerHTML = mapSvg({map:state.map,stations:state.stations,teams:[state.team],baits:state.baits,routes:activeRoutes,selectedNode});
     lastMapSignature = mapSignature;
+    teamRouteSignature=JSON.stringify(activeRoutes.map(route=>[route.id,route.color,route.nodeIds]));
     enableMapNavigation(document.querySelector<HTMLDivElement>("#team-map")!);
-  }
+  } else patchTeamRouteLayer(state);
   document.querySelector<HTMLElement>("#map-attribution")!.innerHTML=mapAttributionHtml(state.map);
+  renderTeamMissionList(state);
 
   const available = state.units.filter(unit=>unit.status==="available");
   const unitOptions = (type?: string) => available.filter(unit=>!type||unit.type===type).map(unit=>({value:unit.id,label:`${unit.id} (${unit.tierId})`}));

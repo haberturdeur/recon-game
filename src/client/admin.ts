@@ -1,7 +1,7 @@
-import { adminOverlaySvg, api, baitsSvg, detectionCurveSvg, enableMapNavigation, mapAttributionHtml, mapSvg, missionTypeCs, phaseCs, routesSvg, stationsSvg, storyTime, type AdminPayload } from "./shared.js";
+import { adminOverlaySvg, api, baitsSvg, detectionCurveSvg, enableMapNavigation, highlightMapRoute, mapAttributionHtml, mapSvg, missionTypeCs, phaseCs, routesSvg, stationsSvg, storyTime, syncMissionRouteList, type AdminPayload, type MapRoute } from "./shared.js";
 import { createRequestId } from "./request-id.js";
 import { baseRoundTripKm, defaultMovementSpeedsForMap, defaultRoundTripRealMinutes } from "../domain/map-config.js";
-import type { Point, RoadMap, SourceType, Station } from "../domain/types.js";
+import type { MatchState, Mission, Point, RoadMap, SourceType, Station } from "../domain/types.js";
 
 const app = document.querySelector<HTMLDivElement>("#app")!;
 let last: AdminPayload | undefined;
@@ -12,6 +12,9 @@ let generatorInitialized=false;
 let previewMap:RoadMap|undefined;
 let detectionCursor:Point|undefined;
 let speedControlsInitialized=false;
+const hiddenMissionRouteIds=new Set<string>();
+let adminRouteSignature="";
+let highlightedMissionRoute="";
 
 const range=(label:string,key:string,minimum:number,maximum:number,step:number,value:number,unit="",scale=1)=>`<label>${label}<span class="range-control"><input data-map-option="${key}" data-output-unit="${unit}" data-output-scale="${scale}" type="range" min="${minimum}" max="${maximum}" step="${step}" value="${value}"><output data-map-output="${key}">${value*scale}${unit}</output></span></label>`;
 
@@ -32,7 +35,7 @@ app.innerHTML = `<div class="admin-shell">
 <details class="admin-panel" id="status-panel" open><summary>Stav hry — <span id="map-name"></span></summary><div class="admin-panel-content">
   <h3>Týmy</h3><div id="teams"></div>
   <h3>Pořadí objevů</h3><div id="standings"></div>
-  <h3>Aktivní výpravy</h3><div class="table-scroll"><table><thead><tr><th>Tým</th><th>Typ</th><th>Návrat</th><th>Cena</th></tr></thead><tbody id="missions"></tbody></table></div>
+  <h3>Trasy aktivních jednotek</h3><div id="missions" class="mission-route-list"></div>
 </div></details>
 </aside>
 <aside id="admin-setup-sidebar" class="admin-sidebar admin-setup-sidebar" aria-label="Nastavení mapy a simulace">
@@ -235,6 +238,52 @@ function renderSimulationResults(payload:SimulationPayload) {
   document.querySelector("#simulation-results")!.innerHTML=`<p>Možných míst tábora: <strong>${payload.result.campCandidates}</strong> · limit jedné hry: <strong>${payload.result.maxRealMinutes} min</strong></p><p class="muted compact">Buňka ukazuje medián času úspěšného nalezení. Podrobnosti zobrazíte najetím nebo zaměřením buňky.</p><table class="simulation-matrix"><thead><tr><th scope="col">Strategie / příjem mincí za minutu</th>${headers}</tr></thead><tbody>${rows}</tbody></table>`;
 }
 
+function activeMissions(state:MatchState):Mission[] {
+  return state.missions.filter(mission=>mission.status==="active");
+}
+
+function adminMissionRoutes(state:MatchState):MapRoute[] {
+  return activeMissions(state).filter(mission=>!hiddenMissionRouteIds.has(mission.id)).map(mission=>{
+    const team=state.teams.find(candidate=>candidate.id===mission.teamId);
+    return {id:mission.id,nodeIds:mission.routeNodeIds,color:team?.color??"#d18c18",label:`${team?.displayName??mission.teamId}: ${mission.unitId} — ${missionTypeCs(mission.type)}`};
+  });
+}
+
+function patchAdminRouteLayer(state:MatchState,force=false):void {
+  const routes=adminMissionRoutes(state);
+  const signature=JSON.stringify(routes.map(route=>[route.id,route.color,route.nodeIds]));
+  if (!force&&signature===adminRouteSignature) return;
+  const container=document.querySelector<HTMLDivElement>("#admin-map")!;
+  const layer=container.querySelector<SVGGElement>("[data-map-layer=routes]");
+  if (layer) layer.innerHTML=routesSvg(state.map,routes);
+  adminRouteSignature=signature;
+  if (highlightedMissionRoute) highlightMapRoute(container,highlightedMissionRoute,true);
+}
+
+function renderAdminMissionList(state:MatchState):void {
+  for (const id of hiddenMissionRouteIds) if (!state.missions.some(mission=>mission.id===id&&mission.status==="active")) hiddenMissionRouteIds.delete(id);
+  syncMissionRouteList({
+    container:document.querySelector<HTMLElement>("#missions")!,
+    missions:activeMissions(state),
+    simMinute:state.simMinute,
+    hiddenMissionIds:hiddenMissionRouteIds,
+    labelFor:mission=>{
+      const team=state.teams.find(candidate=>candidate.id===mission.teamId);
+      return `${team?.displayName??mission.teamId} · ${mission.unitId} · ${missionTypeCs(mission.type)}`;
+    },
+    colorFor:mission=>state.teams.find(team=>team.id===mission.teamId)?.color??"#d18c18",
+    teamNameFor:mission=>state.teams.find(team=>team.id===mission.teamId)?.displayName,
+    onVisibilityChange:(missionId,visible)=>{
+      if (visible) hiddenMissionRouteIds.delete(missionId); else hiddenMissionRouteIds.add(missionId);
+      if (last) { patchAdminRouteLayer(last.state,true); renderAdminMissionList(last.state); }
+    },
+    onHighlight:(missionId,highlighted)=>{
+      highlightedMissionRoute=highlighted?missionId:"";
+      highlightMapRoute(document.querySelector<HTMLElement>("#admin-map")!,missionId,highlighted);
+    },
+  });
+}
+
 async function runPlayerSimulation() {
   if (!previewReady||!last) return;
   const button=document.querySelector<HTMLButtonElement>("#run-simulation")!;
@@ -335,7 +384,7 @@ async function loadStoredPreview() {
     }
     if (last) {
       const container=document.querySelector<HTMLDivElement>("#admin-map")!;
-      container.innerHTML=mapSvg({map:last.state.map,stations:last.state.stations});
+      container.innerHTML=mapSvg({map:last.state.map,stations:last.state.stations,teams:last.state.teams});
       renderedMapId=`draft:${last.state.map.id}`; enableMapNavigation(container);
     }
     markGenerationSettingsChanged();
@@ -399,15 +448,16 @@ function patch(payload: AdminPayload) {
 
   if (state.phase!=="draft") {
     const mapContainer=document.querySelector<HTMLDivElement>("#admin-map")!;
-    const activeRoutes=state.missions.filter(mission=>mission.status==="active").map(mission=>mission.routeNodeIds);
+    const activeRoutes=adminMissionRoutes(state);
     if (renderedMapId!==state.map.id || !mapContainer.querySelector("svg.map")) {
       mapContainer.innerHTML=mapSvg({map:state.map,stations:state.stations,routes:activeRoutes,adminState:state});
       renderedMapId=state.map.id;
+      adminRouteSignature=JSON.stringify(activeRoutes.map(route=>[route.id,route.color,route.nodeIds]));
       enableMapNavigation(mapContainer);
     } else {
-      mapContainer.querySelector<SVGGElement>("[data-map-layer=routes]")!.innerHTML=routesSvg(state.map,activeRoutes);
-      mapContainer.querySelector<SVGGElement>("[data-map-layer=stations]")!.innerHTML=stationsSvg(state.map,state.stations);
-      mapContainer.querySelector<SVGGElement>("[data-map-layer=baits]")!.innerHTML=baitsSvg(state.map,state.baits);
+      patchAdminRouteLayer(state);
+      mapContainer.querySelector<SVGGElement>("[data-map-layer=stations]")!.innerHTML=stationsSvg(state.map,state.stations,state.teams);
+      mapContainer.querySelector<SVGGElement>("[data-map-layer=baits]")!.innerHTML=baitsSvg(state.map,state.baits,state.teams);
       mapContainer.querySelector<SVGGElement>("[data-map-layer=admin]")!.innerHTML=adminOverlaySvg(state);
     }
     document.querySelector<HTMLElement>("#map-attribution")!.innerHTML=mapAttributionHtml(state.map);
@@ -416,7 +466,7 @@ function patch(payload: AdminPayload) {
   document.querySelector<HTMLDivElement>("#standings")!.innerHTML = payload.standings.length
     ? `<ol>${payload.standings.map(item=>`<li>${item.rank}. ${item.teamId} — ${storyTime(item.encounteredAtMinute)}</li>`).join("")}</ol>`
     : `<p class="muted">Tábor zatím nikdo nenalezl.</p>`;
-  document.querySelector<HTMLTableSectionElement>("#missions")!.innerHTML = state.missions.filter(mission=>mission.status==="active").map(mission=>`<tr><td>${mission.teamId}</td><td>${missionTypeCs(mission.type)}</td><td>${storyTime(mission.endsAtMinute)}</td><td>${mission.travelCost}</td></tr>`).join("");
+  renderAdminMissionList(state);
 }
 
 document.querySelectorAll<HTMLButtonElement>("[data-action]").forEach(button => button.addEventListener("click", () => void action(button.dataset.action!)));
