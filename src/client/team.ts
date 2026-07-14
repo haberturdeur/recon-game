@@ -1,5 +1,6 @@
-import { api, enableMapNavigation, mapAttributionHtml, mapSvg, phaseCs, storyTime, unitStatusCs, unitTypeCs, type OrganizerContext, type TeamPayload } from "./shared.js";
+import { api, enableMapNavigation, highlightMapRoute, mapAttributionHtml, mapSvg, missionTypeCs, phaseCs, routesSvg, storyTime, syncMissionRouteList, unitStatusCs, unitTypeCs, type MapRoute, type OrganizerContext, type TeamPayload } from "./shared.js";
 import { createRequestId } from "./request-id.js";
+import type { Mission, TeamView } from "../domain/types.js";
 
 declare global { var RECON_CONTEXT: OrganizerContext; }
 const teamId = globalThis.RECON_CONTEXT.teamId;
@@ -9,6 +10,9 @@ let selectedNode = "";
 let patrolWaypoints: string[] = [];
 let lastMapSignature = "";
 let submittingOrder = false;
+const hiddenMissionRouteIds=new Set<string>();
+let teamRouteSignature="";
+let highlightedMissionRoute="";
 
 const teamStyles = String.raw`
 .team-app,.team-shell { min-width:0; }
@@ -72,6 +76,7 @@ app.innerHTML = `<div class="team-shell">
 </aside>
 <aside id="team-status-sidebar" class="admin-sidebar admin-setup-sidebar team-sidebar" aria-label="Stav týmu a hlášení">
 <details class="admin-panel" open><summary>Hlášení</summary><div class="admin-panel-content"><div id="reports"></div></div></details>
+<details class="admin-panel" open><summary>Trasy aktivních jednotek</summary><div class="admin-panel-content"><div id="missions" class="mission-route-list"></div></div></details>
 <details class="admin-panel" open><summary>Jednotky</summary><div class="admin-panel-content"><div class="team-table-wrap"><table><thead><tr><th>Jednotka</th><th>Typ</th><th>Stav</th><th>Stanoviště</th></tr></thead><tbody id="units"></tbody></table></div></div></details>
 <details class="admin-panel"><summary>Návnady</summary><div class="admin-panel-content"><div id="baits" class="team-baits"></div></div></details>
 </aside>
@@ -88,6 +93,44 @@ function syncOptions(selectId: string, options: Array<{value:string;label:string
   select.replaceChildren(...options.map(option => new Option(option.label, option.value)));
   if (options.some(option=>option.value===previous)) select.value = previous;
   select.dataset.signature = signature;
+}
+
+function activeMissions(state:TeamView):Mission[] {
+  return state.missions.filter(mission=>mission.status==="active");
+}
+
+function teamMissionRoutes(state:TeamView):MapRoute[] {
+  return activeMissions(state).filter(mission=>!hiddenMissionRouteIds.has(mission.id)).map(mission=>({
+    id:mission.id,nodeIds:mission.routeNodeIds,color:state.team.color,label:`${mission.unitId} — ${missionTypeCs(mission.type)}`,
+  }));
+}
+
+function patchTeamRouteLayer(state:TeamView,force=false):void {
+  const routes=teamMissionRoutes(state);
+  const signature=JSON.stringify(routes.map(route=>[route.id,route.color,route.nodeIds]));
+  if (!force&&signature===teamRouteSignature) return;
+  const container=document.querySelector<HTMLDivElement>("#team-map")!;
+  const layer=container.querySelector<SVGGElement>("[data-map-layer=routes]");
+  if (layer) layer.innerHTML=routesSvg(state.map,routes);
+  teamRouteSignature=signature;
+  if (highlightedMissionRoute) highlightMapRoute(container,highlightedMissionRoute,true);
+}
+
+function renderTeamMissionList(state:TeamView):void {
+  for (const id of hiddenMissionRouteIds) if (!state.missions.some(mission=>mission.id===id&&mission.status==="active")) hiddenMissionRouteIds.delete(id);
+  syncMissionRouteList({
+    container:document.querySelector<HTMLElement>("#missions")!,missions:activeMissions(state),simMinute:state.simMinute,hiddenMissionIds:hiddenMissionRouteIds,
+    labelFor:mission=>`${mission.unitId} · ${missionTypeCs(mission.type)}`,
+    colorFor:()=>state.team.color,
+    onVisibilityChange:(missionId,visible)=>{
+      if (visible) hiddenMissionRouteIds.delete(missionId); else hiddenMissionRouteIds.add(missionId);
+      if (last) { patchTeamRouteLayer(last.state,true); renderTeamMissionList(last.state); }
+    },
+    onHighlight:(missionId,highlighted)=>{
+      highlightedMissionRoute=highlighted?missionId:"";
+      highlightMapRoute(document.querySelector<HTMLElement>("#team-map")!,missionId,highlighted);
+    },
+  });
 }
 
 async function order(payload: Record<string, unknown>) {
@@ -124,14 +167,16 @@ function patch(payload: TeamPayload) {
   document.querySelector("#selected-node")!.textContent = selectedNode || "nic";
   document.querySelector("#patrol-waypoints")!.textContent = patrolWaypoints.join(" → ") || "žádné";
 
-  const activeRoutes = state.missions.filter(mission=>mission.status==="active").map(mission=>mission.routeNodeIds);
-  const mapSignature = JSON.stringify({stations:state.stations.map(station=>[station.id,station.nodeId]),baits:state.baits.map(bait=>[bait.id,bait.nodeId,bait.status]),routes:activeRoutes,selectedNode});
+  const activeRoutes = teamMissionRoutes(state);
+  const mapSignature = JSON.stringify({map:state.map.id,stations:state.stations.map(station=>[station.id,station.nodeId]),baits:state.baits.map(bait=>[bait.id,bait.nodeId,bait.status]),selectedNode});
   if (mapSignature !== lastMapSignature) {
-    document.querySelector<HTMLDivElement>("#team-map")!.innerHTML = mapSvg({map:state.map,stations:state.stations,baits:state.baits,routes:activeRoutes,selectedNode});
+    document.querySelector<HTMLDivElement>("#team-map")!.innerHTML = mapSvg({map:state.map,stations:state.stations,teams:[state.team],baits:state.baits,routes:activeRoutes,selectedNode});
     lastMapSignature = mapSignature;
+    teamRouteSignature=JSON.stringify(activeRoutes.map(route=>[route.id,route.color,route.nodeIds]));
     enableMapNavigation(document.querySelector<HTMLDivElement>("#team-map")!, { pinchZoom:true });
-  }
+  } else patchTeamRouteLayer(state);
   document.querySelector<HTMLElement>("#map-attribution")!.innerHTML=mapAttributionHtml(state.map);
+  renderTeamMissionList(state);
 
   const available = state.units.filter(unit=>unit.status==="available");
   const unitOptions = (type?: string) => available.filter(unit=>!type||unit.type===type).map(unit=>({value:unit.id,label:`${unit.id} (${unit.tierId})`}));

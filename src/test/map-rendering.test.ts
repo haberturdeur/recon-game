@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { detectionCurveSvg, mapSvg } from "../client/shared.js";
+import { detectionCurveSvg, mapSvg, missionProgress, missionRouteTooltipCs, stationsSvg } from "../client/shared.js";
 import { baseRoundTripKm } from "../domain/map-config.js";
 import { MatchEngine } from "../domain/engine.js";
 import { defaultConfig, exampleTeams, syntheticMap } from "../domain/synthetic-map.js";
@@ -21,12 +21,53 @@ test("omniscient map renders active mission units at interpolated positions", as
   const svg = mapSvg({
     map: engine.state.map,
     stations: engine.state.stations,
-    routes: engine.state.missions.map((mission) => mission.routeNodeIds),
+    routes: engine.state.missions.map((activeMission) => ({id:activeMission.id,nodeIds:activeMission.routeNodeIds,color:"#dc2626",label:"Modří & průzkumník"})),
     adminState: engine.state,
   });
 
   assert.match(svg, /data-mission-unit="mission-/);
   assert.match(svg, /class="unit unit-scout"/);
+  assert.match(svg, new RegExp(`data-route-id="${mission.id}" class="route" style="stroke:#dc2626"`));
+  assert.match(svg, /<title>Modří &amp; průzkumník<\/title>/);
+  assert.ok(Math.abs(missionProgress(mission,engine.state.simMinute)-.25)<.001);
+  const tooltip=missionRouteTooltipCs(mission,engine.state.simMinute,"Modří");
+  assert.match(tooltip,/Začátek: 1\. den/);
+  assert.match(tooltip,/Konec: 1\. den/);
+  assert.match(tooltip,/Průběh: 25 %/);
+  assert.match(tooltip,/Cíl \/ trasa: N1/);
+});
+
+test("team stations use team colors and nested sizes at a shared node",()=>{
+  const teams=exampleTeams().slice(0,2);
+  const svg=stationsSvg(syntheticMap,teams.map((team,index)=>({id:`base-${index}`,teamId:team.id,kind:"base",nodeId:"C",activeAtMinute:0})),teams);
+  assert.match(svg,/fill="#dc2626"/);
+  assert.match(svg,/fill="#eab308"/);
+  const widths=[...svg.matchAll(/width="([^"]+)"/g)].map(match=>Number(match[1]));
+  assert.equal(widths.length,2);
+  assert.ok(widths[0]!>widths[1]!);
+});
+
+test("all placeable road nodes share one visual",()=>{
+  const svg=mapSvg({
+    map:{
+      id:"node-visuals",name:"Node visuals",defaultBaseNodeId:"poi",gridCellKm:5,
+      nodes:[
+        {id:"poi",x:0,y:0,kind:"poi"},
+        {id:"junction",x:10,y:0,kind:"junction"},
+        {id:"road",x:20,y:0},
+      ],
+      edges:[
+        {a:"poi",b:"junction",distanceKm:10},
+        {a:"junction",b:"road",distanceKm:10},
+      ],
+    },
+    stations:[],
+  });
+  const renderedNodes=[...svg.matchAll(/data-node="([^"]+)" class="node"[^>]*r="([^"]+)"/g)];
+  assert.deepEqual(renderedNodes.map((match)=>match[1]),["poi","junction","road"]);
+  assert.equal(new Set(renderedNodes.map((match)=>match[2])).size,1);
+  assert.equal((svg.match(/<title>Bod pro umístění<\/title>/g) ?? []).length,3);
+  assert.doesNotMatch(svg,/osm-node|osm-junction|poi-node|placeable-node/);
 });
 
 test("detection curves render probability alpha at true map distances",()=>{

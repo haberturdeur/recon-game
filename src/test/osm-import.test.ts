@@ -35,16 +35,15 @@ test("Overpass conversion separates simplified routing from full cartography",()
   assert.match(svg,/class="map-feature map-road minor"/);
   assert.match(svg,/class="map-feature map-forest minor"/);
   assert.match(svg,/data-map-layer="grid"/);
-  assert.match(svg,/class="node osm-node placeable-node osm-junction /);
-  assert.equal((svg.match(/osm-junction/g) ?? []).length,1);
-  assert.equal((svg.match(/placeable-node/g) ?? []).length,map.nodes.length);
+  assert.equal((svg.match(/class="node"/g) ?? []).length,map.nodes.length);
+  assert.doesNotMatch(svg,/osm-node|osm-junction|poi-node|placeable-node/);
   assert.match(svg,/Bod pro umístění/);
   assert.match(mapAttributionHtml(map),/OpenStreetMap contributors/);
 
   const visualWidth=Math.max(...map.features!.flatMap(feature=>feature.points.map(point=>point.x)))-Math.min(...map.features!.flatMap(feature=>feature.points.map(point=>point.x)));
   const stationWidth=Number(svg.match(/class="station"[^>]*width="([^"]+)"/)?.[1]);
-  const nodeRadius=Number(svg.match(/class="node osm-node[^>]*r="([^"]+)"/)?.[1]);
-  assert.ok(stationWidth/visualWidth<0.015,"station symbol should occupy less than 1.5% of map width");
+  const nodeRadius=Number(svg.match(/class="node"[^>]*r="([^"]+)"/)?.[1]);
+  assert.ok(stationWidth/visualWidth>0.015&&stationWidth/visualWidth<0.03,"station symbol should be prominent without obscuring the map");
   assert.ok(nodeRadius*2/visualWidth<0.01,"routing-node symbol should occupy less than 1% of map width");
 });
 
