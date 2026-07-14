@@ -84,7 +84,7 @@ svg.map { width:100%; min-height:430px; background:#f7f0dc; border:1px solid #8d
 .map-river { fill:none; stroke:#78aebf; stroke-width:1; }
 .map-road { fill:none; stroke:#81796b; stroke-width:.9; stroke-linejoin:round; stroke-linecap:round; }
 .map-grid { stroke:#4f4637; stroke-width:.35; opacity:.38; vector-effect:non-scaling-stroke; }
-.map-grid-label { fill:#4f4637; opacity:.65; pointer-events:none; }
+.map-grid-label { fill:#4f4637; opacity:.65; pointer-events:none; user-select:none; }
 .route { stroke:#d18c18; stroke-width:3; stroke-dasharray:5 4; fill:none; opacity:.78; vector-effect:non-scaling-stroke; transition:opacity .12s,stroke-width .12s; }
 .route.highlighted { stroke-width:6; stroke-dasharray:none; opacity:1; filter:drop-shadow(0 0 2px #fffaf0); }
 [data-map-marker] { transform-box:fill-box; transform-origin:center; transform:scale(var(--map-marker-scale,1)); }
