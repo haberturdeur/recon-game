@@ -29,6 +29,8 @@ const teamStyles = String.raw`
 .team-sidebar .team-order-card .actions { display:grid; grid-template-columns:1fr; margin:0; }
 .team-sidebar .team-order-card p { line-height:1.45; overflow-wrap:anywhere; }
 .team-map-help { margin:0; line-height:1.45; }
+.team-quick-menu { position:fixed; z-index:25; display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:.35rem; width:min(19rem,calc(100vw - 1.5rem)); padding:.4rem; border:1px solid #8d8068; border-radius:9px; background:#fffaf0f7; box-shadow:0 4px 18px #29251d66; }
+.team-quick-menu button { min-width:0; min-height:42px; padding:.45rem .55rem; font-size:.78rem; line-height:1.2; }
 .team-table-wrap { width:100%; overflow-x:auto; overscroll-behavior-inline:contain; }
 .team-table-wrap table { min-width:460px; }
 .team-sidebar .report { margin:.6rem 0; overflow-wrap:anywhere; }
@@ -46,6 +48,8 @@ const teamStyles = String.raw`
   .team-sidebar .admin-panel-content { padding:.7rem .8rem .85rem; }
   .team-sidebar .report .actions { display:grid; grid-template-columns:1fr; }
   .team-sidebar .report .actions button { width:100%; min-height:44px; }
+  .team-quick-menu { grid-template-columns:1fr; width:9rem; padding:.3rem; gap:.25rem; }
+  .team-quick-menu button { min-height:36px; padding:.35rem .25rem; font-size:.8rem; }
   .team-table-wrap { overflow:visible; }
   .team-table-wrap table,.team-table-wrap tbody,.team-table-wrap tr,.team-table-wrap td { display:block; width:100%; min-width:0; }
   .team-table-wrap thead { position:absolute; width:1px; height:1px; padding:0; margin:-1px; overflow:hidden; clip:rect(0,0,0,0); white-space:nowrap; border:0; }
@@ -64,6 +68,7 @@ app.className = "team-app";
 
 app.innerHTML = `<div class="team-shell">
 <div id="team-map" class="team-map"></div>
+<div id="team-quick-menu" class="team-quick-menu" role="menu" aria-label="Rychlé akce ve vybraném bodě" hidden><button type="button" role="menuitem" data-quick-action="scout">Průzkumník</button><button type="button" role="menuitem" data-quick-action="patrol">+ bod patroly</button><button type="button" role="menuitem" data-quick-action="construction">Strážní věž</button><button type="button" role="menuitem" data-quick-action="bait">Návnada</button></div>
 <header class="admin-topbar team-topbar"><button id="toggle-order-panels" class="panel-toggle secondary" aria-controls="team-order-sidebar" aria-expanded="true" title="Skrýt nebo zobrazit rozkazy">☰</button><h1 id="team-name"></h1><span id="phase" class="status"></span><strong id="story-time"></strong><button id="toggle-status-panels" class="panel-toggle secondary team-status-toggle" aria-controls="team-status-sidebar" aria-expanded="true" title="Skrýt nebo zobrazit stav týmu">☰</button></header>
 <div id="error" class="error admin-error" role="alert" aria-live="polite"></div>
 <aside id="team-order-sidebar" class="admin-sidebar admin-play-sidebar team-sidebar" aria-label="Rozkazy týmu">
@@ -85,6 +90,24 @@ app.innerHTML = `<div class="team-shell">
 </div>`;
 
 function showError(message: string) { document.querySelector<HTMLDivElement>("#error")!.textContent = message; }
+
+const quickMenu=document.querySelector<HTMLDivElement>("#team-quick-menu")!;
+
+function closeQuickMenu():void {
+  quickMenu.hidden=true;
+}
+
+function placeQuickMenu(clientX:number,clientY:number):void {
+  const inset=8;
+  const offset=10;
+  quickMenu.hidden=false;
+  const width=quickMenu.offsetWidth;
+  const height=quickMenu.offsetHeight;
+  const left=Math.min(Math.max(inset,clientX+offset),window.innerWidth-width-inset);
+  const top=clientY-height/2;
+  quickMenu.style.left=`${left}px`;
+  quickMenu.style.top=`${Math.min(Math.max(inset,top),window.innerHeight-height-inset)}px`;
+}
 
 function syncOptions(selectId: string, options: Array<{value:string;label:string}>) {
   const select = document.querySelector<HTMLSelectElement>(`#${selectId}`)!;
@@ -151,7 +174,7 @@ async function quoteAndOrder(payload: Record<string, unknown>) {
     showError("");
     const result = await api<{quote:{routeNodeIds:string[];totalDistanceKm:number;travelCost:number;endsAtMinute:number}}>(`/api/team/${teamId}/quote`, {method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(payload)});
     const quote = result.quote;
-    if (window.confirm(`Potvrdit uzamčený rozkaz?\n\nTrasa: ${quote.routeNodeIds.join(" → ")}\nVzdálenost: ${quote.totalDistanceKm.toFixed(1)} km\nCena: ${quote.travelCost} travel_cost\nDokončení / návrat: ${storyTime(quote.endsAtMinute)}`)) await order(payload);
+    if (window.confirm(`Potvrdit rozkaz?\nPo potvrzení ho nebude možné změnit.\n\nTrasa: ${quote.routeNodeIds.join(" → ")}\nVzdálenost: ${quote.totalDistanceKm.toFixed(1)} km\nCena: ${quote.travelCost} travel_cost\nDokončení / návrat: ${storyTime(quote.endsAtMinute)}`)) await order(payload);
   } catch (caught) { showError((caught as Error).message); }
   finally {
     submittingOrder = false;
@@ -201,6 +224,12 @@ function patch(payload: TeamPayload) {
   document.querySelector<HTMLButtonElement>("#send-bait")!.disabled = !ordersEnabled || !selectedNode || available.every(unit=>unit.type!=="builder");
   document.querySelector<HTMLButtonElement>("#send-transfer")!.disabled = !ordersEnabled || available.length===0 || state.stations.length===0;
   document.querySelector<HTMLButtonElement>("#recruit")!.disabled = !ordersEnabled;
+  const quickButtons=Object.fromEntries([...quickMenu.querySelectorAll<HTMLButtonElement>("[data-quick-action]")].map(button=>[button.dataset.quickAction!,button]));
+  quickButtons.scout!.disabled=!ordersEnabled||available.every(unit=>unit.type!=="scout");
+  quickButtons.patrol!.disabled=!ordersEnabled||available.every(unit=>unit.type!=="patrol");
+  quickButtons.construction!.disabled=!ordersEnabled||available.every(unit=>unit.type!=="builder");
+  quickButtons.bait!.disabled=!ordersEnabled||available.every(unit=>unit.type!=="builder");
+  for (const button of Object.values(quickButtons)) button.title=button.disabled?phaseHint||"Není dostupná potřebná jednotka.":"";
 
   const unitsHtml = state.units.map(unit=>`<tr><td data-label="Jednotka">${unit.id}</td><td data-label="Typ">${unitTypeCs(unit.type)}</td><td data-label="Stav">${unitStatusCs(unit.status)}</td><td data-label="Stanoviště">${unit.stationId}</td></tr>`).join("");
   document.querySelector("#baits")!.innerHTML=state.baits.length?state.baits.map(bait=>`<p><strong>${bait.status==="active"?"Aktivní":"Spotřebovaná"}</strong> · ${bait.nodeId}</p>`).join(""):`<p class="muted">Žádné návnady.</p>`;
@@ -229,7 +258,35 @@ document.querySelector("#team-map")!.addEventListener("click", event => {
     },{id:last.state.map.nodes[0]!.id,distance:Infinity}).id;
   }
   if (last) patch(last);
+  placeQuickMenu((event as MouseEvent).clientX,(event as MouseEvent).clientY);
 });
+quickMenu.addEventListener("click",event=>{
+  const button=(event.target as Element).closest<HTMLButtonElement>("[data-quick-action]");
+  if (!button||button.disabled||!last||!selectedNode) return;
+  const available=last.state.units.filter(unit=>unit.status==="available");
+  const firstUnit=(type:"scout"|"patrol"|"builder")=>available.find(unit=>unit.type===type)?.id;
+  const action=button.dataset.quickAction;
+  if (action==="patrol") {
+    const unitId=firstUnit("patrol");
+    if (!unitId) return;
+    patrolWaypoints.push(selectedNode);
+    const select=document.querySelector<HTMLSelectElement>("#patrol-unit")!;
+    select.value=unitId;
+    closeQuickMenu();
+    patch(last);
+    return;
+  }
+  const unitId=firstUnit(action==="scout"?"scout":"builder");
+  if (!unitId) return;
+  const targetNodeId=selectedNode;
+  closeQuickMenu();
+  if (action==="scout") void quoteAndOrder({action:"scout",unitId,destinationNodeId:targetNodeId,stayMinutes:Number((document.querySelector<HTMLInputElement>("#scout-stay")!).value)});
+  if (action==="construction") void quoteAndOrder({action:"construction",unitId,targetNodeId});
+  if (action==="bait") void quoteAndOrder({action:"bait",unitId,targetNodeId});
+});
+document.addEventListener("pointerdown",event=>{if (!(event.target as Element).closest("#team-quick-menu")) closeQuickMenu();});
+document.addEventListener("keydown",event=>{if(event.key==="Escape") closeQuickMenu();});
+window.addEventListener("resize",closeQuickMenu);
 document.querySelector("#reports")!.addEventListener("click", event => {
   const button = (event.target as Element).closest<HTMLButtonElement>("button");
   if (button?.dataset.reportRead) void order({action:"reportStatus",reportId:button.dataset.reportRead,status:"read"});
