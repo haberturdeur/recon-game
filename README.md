@@ -14,6 +14,8 @@ The first runnable vertical slice is implemented. It includes the
 authoritative simulation, JSONL event log and snapshots, Czech LAN interfaces,
 private team projections, scouts, patrols, construction, outposts, recruitment,
 transfers, bandit movement and detection, reports, and discovery standings.
+The default world uses twelve bandits: six begin already spread along their
+first journeys, while six depart in twenty-minute simulated intervals.
 
 OSM map curation can import an online extract into an offline game bundle.
 Printable PDF maps and the polished replay viewer remain deferred as specified.
@@ -48,6 +50,36 @@ The admin interface includes a runtime speed selector from 0.25 to 50 TPS. Each
 tick still represents one simulated minute; changing TPS only changes how fast
 real time drives the simulation. TPS resets to 1 after a server restart.
 
+During preparation, **Rychlosti pohybu** configures separate movement speeds
+for scouts, patrols, builders, and bandits in kilometres per simulated hour.
+It appears below the generated-map preview. New defaults are derived from that
+map's round trip from the central base to the furthest reachable road node. At
+1 TPS the target real durations are 3.5 minutes for scouts, 4 for patrols, 5
+for builders, and 6 for bandits. The panel also estimates simulated and real
+travel time at the selected TPS, highlights estimates over five real minutes,
+and allows manual overrides. Speeds become locked when the match starts and
+are persisted in the event log.
+
+The setup page also includes **Simulace hráčů** below movement speeds. It runs
+the current generated map through an omniscient lower bound, random orders, a
+deterministic coverage heuristic, and a report-analysis strategy using the real
+mission engine. The latter reweights plausible camp locations from delivered
+bandit sightings using only their approximate map cell, direction, and the
+configured maximum bandit travel distance. Before sightings arrive it favors
+high-traffic outpost sites, recruits up to three extra builders, and leaves
+scouts on site for their tier's full observation time. A zero report count is
+kept as a legitimate result when the configured detection curves produce no
+sightings. Camps are
+sampled uniformly from eligible POIs, and every strategy receives the same
+camp sequence. The simulated team starts with zero coins, earns them
+continuously at each configured comparison rate, and pays the engine's rounded
+`travel_cost` before dispatching a mission. Every run also includes an
+unlimited-money control. It may buy one arbitrary unit every ten real minutes;
+the current coverage policy chooses another scout. Results form a grid of coin
+income versus median solve time; hovering or focusing a cell reveals solve
+rate, percentiles, range, coins, purchases, mission count, and bandit reports
+used by the strategy.
+
 ## Large test map
 
 A deterministic 200 × 200 km road network with 441 junctions and more than 900
@@ -68,12 +100,23 @@ The primary map-generation path creates lakes, mountains, forests, and POIs on
 an internal terrain grid. It grows roads between POIs using terrain-aware path
 finding: lakes and mountains block roads, forests discourage them, and existing
 roads are cheaper so later routes naturally merge into shared trunks. Start the
-built-in 200 × 200 km version with:
+built-in 400 × 400 km version with:
 
 ```sh
 RECON_MAP=organic RECON_MAP_SEED=organic-demo \
 RECON_MATCH_ID=organic-test npm start
 ```
+
+While a match is in preparation, the admin page includes **Generátor mapy**.
+Its default 500 POIs use a 101 × 101 routing grid, which gives dense maps more
+varied road geometry than the earlier coarse grid.
+Its sliders update a temporary preview after a short pause; **Použít tuto mapu**
+stores that exact configuration in the match event log. The selected map is
+locked as soon as the game starts. This is the normal, hands-off way to create
+and compare maps. The preview can also display each team's base, outpost,
+stationary scout, or patrol detection curve at true map scale; fill alpha represents the
+probability of detection per hour. Move the cursor over the map, or tap it on a
+touch device, to position the detection probe.
 
 Export a generated map as an offline JSON bundle with:
 
@@ -81,8 +124,9 @@ Export a generated map as an offline JSON bundle with:
 npm run map:generate -- \
   --seed organic-demo \
   --name "Generovaná krajina" \
-  --width 200 --height 200 \
-  --grid 61 --pois 40 --center-density-bias 2.2 --loop-ratio 0.32 \
+  --width 400 --height 400 \
+  --grid 101 --pois 500 --center-density-bias 2.2 --loop-ratio 0.32 \
+  --third-connection-ratio 0.35 \
   --lakes 3 --mountains 5 --forests 11 \
   --road-reuse 0.38 --forest-cost 1.65
 ```
@@ -94,7 +138,9 @@ routes, units, and bandits follow the visible road geometry. Change the seed to
 produce another candidate while keeping all other parameters stable. POIs are
 packed more tightly around the central base and become progressively farther
 apart toward the map edges. Set `--center-density-bias 0` for uniform spacing,
-or increase it up to `6` for a steeper centre-to-edge density falloff.
+or increase it up to `6` for a steeper centre-to-edge density falloff. After
+the main road network is built, `--third-connection-ratio` selects that share
+of two-road POIs and gives each a new third exit; use `0` to disable the pass.
 
 ## OpenStreetMap map
 

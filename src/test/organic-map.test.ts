@@ -22,9 +22,9 @@ function pointInPolygon(point:{x:number;y:number},polygon:Array<{x:number;y:numb
 }
 
 test("organic maps are deterministic, sparse, connected, and cartographic",()=>{
-  const first=generateOrganicMap({seed:"test-seed"});
-  const again=generateOrganicMap({seed:"test-seed"});
-  const different=generateOrganicMap({seed:"different-seed"});
+  const first=generateOrganicMap({seed:"test-seed",widthKm:200,heightKm:200,poiCount:40});
+  const again=generateOrganicMap({seed:"test-seed",widthKm:200,heightKm:200,poiCount:40});
+  const different=generateOrganicMap({seed:"different-seed",widthKm:200,heightKm:200,poiCount:40});
   assert.deepEqual(first,again);
   assert.notDeepEqual(first.nodes,different.nodes);
   assert.ok(first.nodes.length>=40&&first.nodes.length<160);
@@ -57,7 +57,7 @@ test("organic maps are deterministic, sparse, connected, and cartographic",()=>{
 });
 
 test("default POI spacing grows from the centre toward the map edge",()=>{
-  const map=generateOrganicMap({seed:"radial-density"});
+  const map=generateOrganicMap({seed:"radial-density",widthKm:200,heightKm:200,poiCount:40});
   const pois=map.nodes.filter(node=>node.kind==="poi");
   const radialDistance=(node:{x:number;y:number})=>Math.hypot(node.x/100,node.y/100)/Math.SQRT2;
   const nearestSpacing=(node:{id:string;x:number;y:number})=>Math.min(...pois.filter(other=>other.id!==node.id).map(other=>Math.hypot(other.x-node.x,other.y-node.y)));
@@ -68,9 +68,21 @@ test("default POI spacing grows from the centre toward the map edge",()=>{
   assert.ok(average(inner)<average(outer)*.75,`expected tighter central spacing, got ${average(inner).toFixed(1)} km versus ${average(outer).toFixed(1)} km`);
 });
 
+test("the second connectivity pass gives selected two-road POIs a third exit",()=>{
+  const withoutPass=generateOrganicMap({seed:"third-connections",widthKm:200,heightKm:200,poiCount:40,thirdConnectionRatio:0});
+  const fullPass=generateOrganicMap({seed:"third-connections",widthKm:200,heightKm:200,poiCount:40,thirdConnectionRatio:1});
+  const degrees=(map:typeof withoutPass)=>new Map(map.nodes.map(node=>[node.id,map.edges.filter(edge=>edge.a===node.id||edge.b===node.id).length]));
+  const before=degrees(withoutPass); const after=degrees(fullPass);
+  const candidates=withoutPass.nodes.filter(node=>node.kind==="poi"&&before.get(node.id)===2);
+  const upgraded=candidates.filter(node=>(after.get(node.id)??0)>=3);
+  assert.ok(candidates.length>=5,"test seed needs enough two-road POIs");
+  assert.ok(upgraded.length>=Math.floor(candidates.length*.7),`expected most candidates to gain a third exit, upgraded ${upgraded.length}/${candidates.length}`);
+  assert.ok(fullPass.edges.length>withoutPass.edges.length);
+});
+
 test("forest cost changes route growth without blocking the terrain",()=>{
-  const cheap=generateOrganicMap({seed:"forest-routing",forestCost:1});
-  const expensive=generateOrganicMap({seed:"forest-routing",forestCost:4});
+  const cheap=generateOrganicMap({seed:"forest-routing",widthKm:200,heightKm:200,poiCount:40,forestCost:1});
+  const expensive=generateOrganicMap({seed:"forest-routing",widthKm:200,heightKm:200,poiCount:40,forestCost:4});
   assert.deepEqual(cheap.features?.filter(feature=>feature.kind==="forest"),expensive.features?.filter(feature=>feature.kind==="forest"));
   assert.notDeepEqual(cheap.edges.map(edge=>edge.geometry),expensive.edges.map(edge=>edge.geometry));
 });
@@ -86,10 +98,25 @@ test("generated edge geometry drives routes and movement along curved roads",()=
 });
 
 test("a generated map starts a populated match",async()=>{
-  const map=generateOrganicMap({seed:"playable-seed"});
+  const map=generateOrganicMap({seed:"playable-seed",widthKm:200,heightKm:200,poiCount:40});
   const config=configForMap(map,map.defaultCampNodeId!,defaultConfig);
   const engine=await MatchEngine.create({id:"organic",seed:"engine",map,config,teams:exampleTeams(),campNodeId:map.defaultCampNodeId!},async()=>{});
   await engine.start();
   assert.equal(engine.state.bandits.length,defaultConfig.banditCount);
   assert.ok(engine.state.bandits.every(journey=>journey.routeNodeIds.length>2));
+});
+
+test("zero POIs produce a terrain-only non-playable preview",()=>{
+  const map=generateOrganicMap({seed:"terrain-only",poiCount:0});
+  assert.equal(map.nodes.filter(node=>node.kind==="poi").length,0);
+  assert.equal(map.nodes.length,1);
+  assert.equal(map.edges.length,0);
+  assert.equal(map.defaultCampNodeId,undefined);
+  assert.ok(map.features?.some(feature=>feature.kind==="water"));
+});
+
+test("the generator supports the 500 POI ceiling",()=>{
+  const map=generateOrganicMap({seed:"poi-ceiling",poiCount:500,loopRatio:0,thirdConnectionRatio:0,lakeCount:0,mountainCount:0,forestCount:0});
+  assert.equal(map.nodes.filter(node=>node.kind==="poi").length,500);
+  assert.ok([...shortestDistances(map,map.defaultBaseNodeId).values()].every(Number.isFinite));
 });

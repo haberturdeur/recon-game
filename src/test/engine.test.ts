@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { MatchEngine, replayEvents } from "../domain/engine.js";
+import { defaultMovementSpeedsForMap } from "../domain/map-config.js";
 import { defaultConfig, exampleTeams, syntheticMap } from "../domain/synthetic-map.js";
 import type { DomainEvent, GameConfig } from "../domain/types.js";
 
@@ -22,11 +23,12 @@ test("patrol is locked, priced for its closed route, discovers camp, and reports
   assert.equal(mission.travelCost, 8);
   assert.equal(engine.teamView("modry").units.find((unit) => unit.id === "patrol-modry-1")?.status, "mission");
 
-  await engine.tick(400);
+  const campArrival=mission.segments.find(segment=>segment.toNodeId==="E2")!.endMinute;
+  await engine.tick(campArrival-engine.state.simMinute);
   assert.equal(engine.state.discoveries.length, 1);
   assert.equal(engine.teamView("modry").reports.length, 0, "mobile discovery stays buffered");
 
-  await engine.tick(400);
+  await engine.tick(mission.endsAtMinute-engine.state.simMinute);
   assert.equal(engine.teamView("modry").units.find((unit) => unit.id === "patrol-modry-1")?.status, "available");
   assert.match(engine.teamView("modry").reports[0]?.bodyCs ?? "", /nalezeno hledané ležení/);
 });
@@ -39,6 +41,32 @@ test("scout enforces tier stay limit and produces a negative debrief", async () 
   await engine.tick(mission.endsAtMinute - engine.state.simMinute);
   const report = engine.teamView("modry").reports.at(-1);
   assert.match(report?.bodyCs ?? "", /nebylo nic podezřelého/);
+});
+
+test("scout observes nothing while travelling and starts observing on site",async()=>{
+  const config=structuredClone(defaultConfig); config.banditCount=0;
+  const teams=exampleTeams(); const blue=teams.find(team=>team.id==="modry")!;
+  blue.detectionCurves.scoutTravel=[{distanceKm:0,probabilityPerHour:1},{distanceKm:100,probabilityPerHour:1}];
+  blue.detectionCurves.scout=[{distanceKm:0,probabilityPerHour:1},{distanceKm:100,probabilityPerHour:1}];
+  const engine=await MatchEngine.create({id:"scout-detection-mode",seed:"seed",map:syntheticMap,config,teams,campNodeId:"W2"},async()=>undefined);
+  await engine.start();
+  const mission=await engine.dispatchScout("modry","scout-modry-1","N1",60);
+  engine.state.bandits.push({banditId:"test-bandit",index:0,destinationNodeId:"C",routeNodeIds:["C"],segments:[{fromNodeId:"C",toNodeId:"C",startMinute:engine.state.simMinute,endMinute:mission.endsAtMinute+100,mode:"pause"}],startsAtMinute:engine.state.simMinute,endsAtMinute:mission.endsAtMinute+100});
+  const arrival=mission.segments.find(segment=>segment.mode==="site")!.startMinute;
+  await engine.tick(arrival-engine.state.simMinute);
+  const observations=()=>engine.state.missions.find(candidate=>candidate.id===mission.id)!.bufferedObservations;
+  assert.equal(observations().length,0,"moving scout must not observe even at the base with a guaranteed travel curve");
+  await engine.tick(1);
+  assert.equal(observations().length,1,"stationary scout must switch to the site curve");
+});
+
+test("scout cannot discover a camp that it only passes during its journey",async()=>{
+  const {engine}=await createEngine({banditCount:0},"E1");
+  await engine.start();
+  const mission=await engine.dispatchScout("modry","scout-modry-1","E2",1);
+  await engine.tick(mission.endsAtMinute-engine.state.simMinute);
+  assert.equal(engine.state.discoveries.length,0);
+  assert.match(engine.teamView("modry").reports.at(-1)?.bodyCs??"",/nebylo nic podezřelého/);
 });
 
 test("construction respects road deployment range and activates an outpost before builder return", async () => {
@@ -81,6 +109,18 @@ test("team reports strip structured coordinates", async () => {
   assert.deepEqual(Object.keys(report.structured), ["kind"]);
 });
 
+test("a configured share of bandits starts partway through its first journey",async()=>{
+  const {engine}=await createEngine({banditCount:6,banditInitialActiveFraction:.5});
+  await engine.start();
+  const now=engine.state.simMinute;
+  const alreadyTravelling=engine.state.bandits.filter(journey=>journey.startsAtMinute<now);
+  const awaitingDeparture=engine.state.bandits.filter(journey=>journey.startsAtMinute>now);
+  assert.equal(alreadyTravelling.length,3);
+  assert.equal(awaitingDeparture.length,3);
+  assert.ok(alreadyTravelling.every(journey=>journey.endsAtMinute>now&&journey.segments.some(segment=>segment.startMinute<=now&&segment.endMinute>=now)));
+  assert.deepEqual(awaitingDeparture.map(journey=>journey.startsAtMinute-now),[20,40,60]);
+});
+
 test("domain events replay into the same durable state", async () => {
   const { engine, events } = await createEngine({ banditCount: 0 });
   await engine.start();
@@ -88,4 +128,21 @@ test("domain events replay into the same durable state", async () => {
   await engine.tick(mission.endsAtMinute - engine.state.simMinute);
   const replayed = replayEvents(events);
   assert.deepEqual(replayed, engine.state);
+});
+
+test("movement speeds are configurable and durable only during preparation", async () => {
+  const { engine, events } = await createEngine({ banditCount: 0 });
+  const speeds = { scout: 24, patrol: 18, builder: 12, bandit: 20 };
+
+  assert.deepEqual(engine.state.config.speedKmPerHour,defaultMovementSpeedsForMap(syntheticMap));
+  await engine.configureMovementSpeeds(speeds);
+  assert.deepEqual(engine.state.config.speedKmPerHour, speeds);
+  assert.deepEqual(replayEvents(events).config.speedKmPerHour, speeds);
+  await assert.rejects(
+    () => engine.configureMovementSpeeds({ ...speeds, scout: 0 }),
+    /between 1 and 500/,
+  );
+
+  await engine.start();
+  await assert.rejects(() => engine.configureMovementSpeeds(speeds), /phase draft/);
 });

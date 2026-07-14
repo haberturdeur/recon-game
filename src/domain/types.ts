@@ -3,7 +3,7 @@ export type UnitType = "scout" | "patrol" | "builder";
 export type UnitStatus = "available" | "mission" | "recruiting";
 export type MissionType = "scout" | "patrol" | "construction" | "transfer";
 export type ReportStatus = "new" | "read" | "delivered";
-export type SourceType = "base" | "outpost" | "scout" | "patrol";
+export type SourceType = "base" | "outpost" | "scout" | "scoutTravel" | "patrol";
 
 export interface Point {
   x: number;
@@ -81,6 +81,7 @@ export interface GameConfig {
   constructionMinutes: number;
   recruitmentMinutes: Record<UnitType, number>;
   banditCount: number;
+  banditInitialActiveFraction: number;
   banditRestMinutes: [number, number];
   banditPauseMinutes: number;
   banditDestinationMinKm: number;
@@ -197,6 +198,8 @@ export interface MatchState {
 
 export type DomainEventType =
   | "match.created"
+  | "match.mapConfigured"
+  | "match.speedsConfigured"
   | "match.started"
   | "match.paused"
   | "match.resumed"

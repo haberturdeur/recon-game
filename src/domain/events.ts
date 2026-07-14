@@ -1,4 +1,4 @@
-import type { DomainEvent, MatchState, Mission, Report, Station, Unit, BanditJourney, Discovery, BufferedObservation } from "./types.js";
+import type { DomainEvent, MatchState, Mission, Report, Station, Unit, BanditJourney, Discovery, BufferedObservation, GameConfig, RoadMap } from "./types.js";
 
 export function applyEvent(current: MatchState | undefined, event: DomainEvent): MatchState {
   if (event.type === "match.created") {
@@ -13,6 +13,15 @@ export function applyEvent(current: MatchState | undefined, event: DomainEvent):
   }
 
   switch (event.type) {
+    case "match.mapConfigured": {
+      const payload=event.payload as {map:RoadMap;config:GameConfig;campNodeId:string};
+      state.map=structuredClone(payload.map);
+      state.config=structuredClone(payload.config);
+      state.campNodeId=payload.campNodeId;
+      for (const station of state.stations.filter(candidate=>candidate.kind==="base")) station.nodeId=payload.map.defaultBaseNodeId;
+      break;
+    }
+    case "match.speedsConfigured": state.config.speedKmPerHour=structuredClone((event.payload as {speeds:GameConfig["speedKmPerHour"]}).speeds); break;
     case "match.started": state.phase = "running"; break;
     case "match.paused": state.phase = "paused"; break;
     case "match.resumed": state.phase = "running"; break;

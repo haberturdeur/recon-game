@@ -61,6 +61,19 @@ export class MatchEngine {
 
   get lastSequence(): number { return this.sequence; }
 
+  async configureMap(map:MatchState["map"],config:MatchState["config"],campNodeId:string):Promise<void> {
+    this.requirePhase("draft");
+    if (!map.nodes.some(node=>node.id===map.defaultBaseNodeId)) throw new Error("Map base must be on the road graph");
+    if (!map.nodes.some(node=>node.id===campNodeId)) throw new Error("Camp must be on the road graph");
+    await this.commit("match.mapConfigured",{map,config,campNodeId});
+  }
+
+  async configureMovementSpeeds(speeds:MatchState["config"]["speedKmPerHour"]):Promise<void> {
+    this.requirePhase("draft");
+    if (Object.values(speeds).some(speed=>!Number.isFinite(speed)||speed<1||speed>5_000)) throw new Error("Movement speeds must be between 1 and 5000 km/h");
+    await this.commit("match.speedsConfigured",{speeds});
+  }
+
   async idempotent<T>(key: string, operation: () => Promise<T>): Promise<T | undefined> {
     if (this.state.processedIdempotencyKeys.includes(key)) return undefined;
     if (this.pendingIdempotencyKey) throw new Error("Another idempotent command is already active");
@@ -71,8 +84,14 @@ export class MatchEngine {
   async start(): Promise<void> {
     this.requirePhase("draft");
     await this.commit("match.started", {});
+    const initiallyActive=Math.max(0,Math.min(this.state.config.banditCount,Math.round(this.state.config.banditCount*this.state.config.banditInitialActiveFraction)));
     for (let index = 0; index < this.state.config.banditCount; index += 1) {
-      await this.startBanditJourney(`bandit-${index + 1}`, 0, this.state.simMinute + index * 20);
+      if (index<initiallyActive) {
+        const progress=(index+1)/(initiallyActive+1);
+        await this.startBanditJourney(`bandit-${index + 1}`,0,this.state.simMinute,progress);
+      } else {
+        await this.startBanditJourney(`bandit-${index + 1}`,0,this.state.simMinute+(index-initiallyActive+1)*20);
+      }
     }
   }
 
@@ -323,10 +342,10 @@ export class MatchEngine {
     for (const mission of this.state.missions.filter((candidate) => candidate.status === "active" && (candidate.type === "patrol" || candidate.type === "scout"))) {
       const key = `camp:${mission.id}`;
       if (this.state.campEncounterKeys.includes(key)) continue;
-      const position = this.positionForMission(mission);
       const segment = this.segmentAt(mission.segments, this.state.simMinute);
-      const radius = mission.type === "patrol" ? this.state.config.patrolCampSearchKm
-        : segment?.mode === "site" ? this.state.config.scoutSiteCampSearchKm : this.state.config.scoutTravelCampSearchKm;
+      if (mission.type==="scout"&&segment?.mode!=="site") continue;
+      const position = this.positionForMission(mission);
+      const radius = mission.type === "patrol" ? this.state.config.patrolCampSearchKm : this.state.config.scoutSiteCampSearchKm;
       if (this.distanceToNode(position, this.state.campNodeId) <= radius) {
         await this.recordCampDiscovery(mission.teamId, mission.id, key, this.nearestNode(position), mission.id, mission.endsAtMinute);
       }
@@ -349,6 +368,8 @@ export class MatchEngine {
     const sources: Array<{ id: string; teamId: string; type: SourceType; point: Point; missionId?: string }> = [];
     for (const station of this.state.stations) sources.push({ id: station.id, teamId: station.teamId, type: station.kind, point: pointAtNode(this.state.map, station.nodeId) });
     for (const mission of this.state.missions.filter((candidate) => candidate.status === "active" && (candidate.type === "patrol" || candidate.type === "scout"))) {
+      const segment=this.segmentAt(mission.segments,this.state.simMinute);
+      if (mission.type==="scout"&&segment?.mode!=="site") continue;
       const sourceType: SourceType = mission.type === "patrol" ? "patrol" : "scout";
       sources.push({ id: mission.id, teamId: mission.teamId, type: sourceType, point: this.positionForMission(mission), missionId: mission.id });
     }
@@ -386,7 +407,7 @@ export class MatchEngine {
     }
   }
 
-  private async startBanditJourney(banditId: string, index: number, departureMinute: number): Promise<void> {
+  private async startBanditJourney(banditId: string,index:number,departureMinute:number,initialProgress=0):Promise<void> {
     const campDistances = shortestDistances(this.state.map, this.state.campNodeId);
     const candidates = this.state.map.nodes.filter((node) => {
       const distance = campDistances.get(node.id) ?? Infinity;
@@ -396,14 +417,16 @@ export class MatchEngine {
     const destination = candidates[this.integerBetween(`${banditId}:${index}:destination`, 0, candidates.length - 1)]!;
     const outbound = shortestRoute(this.state.map, this.state.campNodeId, destination.id);
     const inbound = shortestRoute(this.state.map, destination.id, this.state.campNodeId);
-    const segments = this.travelSegments(outbound.nodeIds, departureMinute, this.speed("bandit"));
+    const totalDuration=(outbound.distanceKm+inbound.distanceKm)/this.speed("bandit")*60+this.state.config.banditPauseMinutes;
+    const effectiveDeparture=departureMinute-totalDuration*Math.max(0,Math.min(1,initialProgress));
+    const segments = this.travelSegments(outbound.nodeIds, effectiveDeparture, this.speed("bandit"));
     const arrival = segments.at(-1)?.endMinute ?? departureMinute;
     segments.push({ fromNodeId: destination.id, toNodeId: destination.id, startMinute: arrival, endMinute: arrival + this.state.config.banditPauseMinutes, mode: "pause" });
     segments.push(...this.travelSegments(inbound.nodeIds, arrival + this.state.config.banditPauseMinutes, this.speed("bandit")));
     const journey: BanditJourney = {
       banditId, index, destinationNodeId: destination.id,
       routeNodeIds: [...outbound.nodeIds, ...inbound.nodeIds.slice(1)], segments,
-      startsAtMinute: departureMinute, endsAtMinute: segments.at(-1)?.endMinute ?? departureMinute,
+      startsAtMinute: effectiveDeparture, endsAtMinute: segments.at(-1)?.endMinute ?? effectiveDeparture,
     };
     await this.commit("bandit.journeyStarted", { journey });
   }
@@ -435,7 +458,9 @@ export class MatchEngine {
   }
 
   private detectionProbability(teamId: string, sourceType: SourceType, distance: number): number {
-    const curve = [...this.team(teamId).detectionCurves[sourceType]].sort((a, b) => a.distanceKm - b.distanceKm);
+    const teamCurves=this.team(teamId).detectionCurves;
+    const configured=teamCurves[sourceType]??(sourceType==="scoutTravel"?teamCurves.scout:undefined)??[];
+    const curve = [...configured].sort((a, b) => a.distanceKm - b.distanceKm);
     if (curve.length === 0 || distance > curve.at(-1)!.distanceKm) return 0;
     if (distance <= curve[0]!.distanceKm) return curve[0]!.probabilityPerHour;
     for (let index = 1; index < curve.length; index += 1) {

@@ -1,3 +1,4 @@
+import { defaultMovementSpeedsForMap } from "./map-config.js";
 import type { GameConfig, RoadMap, TeamConfig } from "./types.js";
 
 export const syntheticMap: RoadMap = {
@@ -32,17 +33,38 @@ export const syntheticMap: RoadMap = {
   ],
 };
 
-const curve = [
-  { distanceKm: 0, probabilityPerHour: 0.95 },
-  { distanceKm: 8, probabilityPerHour: 0.5 },
-  { distanceKm: 16, probabilityPerHour: 0.1 },
-  { distanceKm: 20, probabilityPerHour: 0 },
-];
+const detectionCurves = {
+  base: [
+    { distanceKm: 0, probabilityPerHour: 0.85 },
+    { distanceKm: 6, probabilityPerHour: 0.5 },
+    { distanceKm: 14, probabilityPerHour: 0.15 },
+    { distanceKm: 20, probabilityPerHour: 0 },
+  ],
+  outpost: [
+    { distanceKm: 0, probabilityPerHour: 0.97 },
+    { distanceKm: 10, probabilityPerHour: 0.7 },
+    { distanceKm: 24, probabilityPerHour: 0.25 },
+    { distanceKm: 35, probabilityPerHour: 0 },
+  ],
+  scout: [
+    { distanceKm: 0, probabilityPerHour: 0.9 },
+    { distanceKm: 4, probabilityPerHour: 0.55 },
+    { distanceKm: 8, probabilityPerHour: 0.15 },
+    { distanceKm: 12, probabilityPerHour: 0 },
+  ],
+  scoutTravel: [],
+  patrol: [
+    { distanceKm: 0, probabilityPerHour: 0.65 },
+    { distanceKm: 1.5, probabilityPerHour: 0.4 },
+    { distanceKm: 3.5, probabilityPerHour: 0.12 },
+    { distanceKm: 5, probabilityPerHour: 0 },
+  ],
+};
 
 export const defaultConfig: GameConfig = {
   timeScale: 60,
   initialStoryMinute: 8 * 60,
-  speedKmPerHour: { scout: 8, patrol: 6, builder: 4, bandit: 6 },
+  speedKmPerHour: defaultMovementSpeedsForMap(syntheticMap),
   patrolTiers: {
     basic: { id: "basic", maxWaypoints: 3, travelCostPerKm: 0.1 },
     advanced: { id: "advanced", maxWaypoints: 6, travelCostPerKm: 0.14 },
@@ -57,16 +79,17 @@ export const defaultConfig: GameConfig = {
   baseCampSearchKm: 4,
   outpostCampSearchKm: 6,
   patrolCampSearchKm: 3,
-  scoutTravelCampSearchKm: 1,
+  scoutTravelCampSearchKm: 0,
   scoutSiteCampSearchKm: 8,
   constructionMinutes: 180,
   recruitmentMinutes: { scout: 180, patrol: 240, builder: 300 },
-  banditCount: 4,
+  banditCount: 12,
+  banditInitialActiveFraction: 0.5,
   banditRestMinutes: [120, 360],
   banditPauseMinutes: 60,
   banditDestinationMinKm: 30,
   banditDestinationMaxKm: 100,
-  defaultDetectionCurves: { base: curve, outpost: curve, scout: curve, patrol: curve },
+  defaultDetectionCurves: detectionCurves,
 };
 
 export function exampleTeams(): TeamConfig[] {

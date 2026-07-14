@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { configForMap } from "../domain/map-config.js";
+import { baseRoundTripKm, configForMap, defaultMovementSpeedsForMap, defaultRoundTripRealMinutes } from "../domain/map-config.js";
 import { defaultConfig, syntheticMap } from "../domain/synthetic-map.js";
 import type { RoadMap } from "../domain/types.js";
 
@@ -8,6 +8,15 @@ test("map config preserves a usable configured bandit range", () => {
   const config = configForMap(syntheticMap, "E2", defaultConfig);
   assert.equal(config.banditDestinationMinKm, defaultConfig.banditDestinationMinKm);
   assert.equal(config.banditDestinationMaxKm, defaultConfig.banditDestinationMaxKm);
+  assert.deepEqual(config.speedKmPerHour,defaultMovementSpeedsForMap(syntheticMap));
+});
+
+test("default movement speeds target per-unit round-trip times for each map",()=>{
+  const distance=baseRoundTripKm(syntheticMap);
+  const speeds=defaultMovementSpeedsForMap(syntheticMap);
+  for (const type of Object.keys(speeds) as Array<keyof typeof speeds>) {
+    assert.ok(Math.abs(distance/speeds[type]-defaultRoundTripRealMinutes[type])<.02);
+  }
 });
 
 test("map config fits bandit travel to a smaller connected map", () => {

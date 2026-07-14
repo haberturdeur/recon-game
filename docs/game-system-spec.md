@@ -205,7 +205,8 @@ the central base after a configurable simulated recruitment delay.
 Recruitment authorization and cost are external. The simulation records the
 request, delay, completion, unit, and station.
 
-Only scouts, patrols, and active static structures perform detection.
+Only stationary scouts at their destination, patrols, and active static
+structures perform detection.
 Construction parties and transferring units never find the camp or spot
 bandits.
 
@@ -253,9 +254,9 @@ system quotes and records cost but does not hold balances or collect payment.
   stays there for a player-selected duration, and returns to the same station.
 - Scout tier limits maximum on-site stay time and controls its travel-cost rate,
   but not speed or detection quality.
-- It has a small guaranteed incidental camp-search radius while traveling and a
-  larger guaranteed search radius while on site.
-- It probabilistically spots bandits while traveling and while on site.
+- It observes nothing while traveling, including while leaving or returning to
+  its station. Camp search and probabilistic bandit detection are active only
+  during the selected stay at its destination.
 - All sightings remain buffered until return.
 
 ### Construction
@@ -292,8 +293,11 @@ are staggered. Each bandit repeatedly:
 4. pauses briefly;
 5. returns to camp, potentially by a different near-shortest route.
 
-One bandit is one group. Bandit count, effective speed, destination range, route
-variation, endpoint pause, and camp rest range are match settings.
+One bandit is one group. Bandit count, initially-active share, effective speed,
+destination range, route variation, endpoint pause, and camp rest range are
+match settings. The default pool contains twelve bandits. Half begin the match
+distributed through different progress points of their first journey; the rest
+depart at twenty-minute simulated intervals.
 
 ## 8. Detection and discovery
 
@@ -323,7 +327,7 @@ line-of-sight, or other models can be added without changing mission logic.
 Camp discovery is guaranteed, never probabilistic, when the camp falls within:
 
 - the moving sweep radius of a patrol;
-- a scout's travel or on-site search radius, as appropriate;
+- a scout's on-site search radius while it is staying at its destination;
 - the active search radius of the central base or a completed outpost.
 
 For a mobile source, the discovery event is timestamped at the exact simulated
@@ -492,8 +496,8 @@ demonstrate all of the following:
 - A patrol route starts and ends at its station, respects its tier waypoint cap,
   quotes the rounded whole-journey cost, locks on confirmation, and releases its
   unit only on return.
-- A scout respects its tier stay-time cap and uses distinct travel/on-site camp
-  search radii.
+- A scout respects its tier stay-time cap, observes only while on site, and
+  remains unable to detect either camps or bandits throughout both travel legs.
 - A builder cannot target beyond road-distance deployment reach; a valid
   outpost activates after travel and construction and then detects continuously.
 - A transferred or constructing unit cannot create observations.

@@ -1,4 +1,4 @@
-import type { MatchState, RoadMap, Station, TeamView, TrajectorySegment } from "../domain/types.js";
+import type { DetectionPoint, MatchState, Point, RoadMap, Station, TeamView, TrajectorySegment } from "../domain/types.js";
 import { edgeGeometry, pointAlongEdge } from "../domain/graph.js";
 
 export function storyTime(totalMinutes: number): string {
@@ -11,7 +11,6 @@ export const phaseCs = (phase: string) => ({draft:"příprava",running:"hra bě�
 export const unitTypeCs = (type: string) => ({scout:"průzkumník",patrol:"patrola",builder:"stavební četa"}[type] ?? type);
 export const unitStatusCs = (status: string) => ({available:"volná",mission:"na výpravě",recruiting:"ve výcviku"}[status] ?? status);
 export const missionTypeCs = (type: string) => ({scout:"průzkum",patrol:"patrola",construction:"stavba",transfer:"přesun"}[type] ?? type);
-
 
 export async function api<T>(url: string, init?: RequestInit): Promise<T> {
   const response = await fetch(url, init);
@@ -73,6 +72,7 @@ export function mapSvg(input: {
   return `<svg class="map" data-map-id="${map.id}" viewBox="${minX} ${minY} ${width} ${height}" role="img" aria-label="Mapa cest">
     <g data-map-layer="cartography">${cartography}</g>
     <g data-map-layer="grid">${gridSvg(map,minX,minY,maxX,maxY)}</g>
+    <g data-map-layer="detection"></g>
     <g data-map-layer="routes">${routesSvg(map,input.routes ?? [])}</g>
     <g data-map-layer="nodes">${nodes}</g>
     <g data-map-layer="stations">${stationsSvg(map,input.stations)}</g>
@@ -115,6 +115,15 @@ export function routesSvg(map: RoadMap, routes: string[][]): string {
 export function stationsSvg(map: RoadMap, stations: Station[]): string {
   const radius=mapDisplayDimension(map)/250;
   return stations.map((station) => { const node = map.nodes.find((item) => item.id === station.nodeId)!; return `<rect class="station" x="${node.x-radius}" y="${node.y-radius}" width="${radius*2}" height="${radius*2}" fill="${station.kind === "base" ? "#2563eb" : "#6d733c"}"><title>${station.kind === "base" ? "Hlavní základna" : "Předsunutá hláska"}</title></rect>`; }).join("");
+}
+
+export function detectionCurveSvg(center:Point,curve:DetectionPoint[],color:string,key:string):string {
+  const points=[...curve].sort((a,b)=>a.distanceKm-b.distanceKm);
+  const maximum=points.at(-1)?.distanceKm??0; if (maximum<=0||points.length===0) return "";
+  const gradientId=`detection-${key.replace(/[^a-z0-9_-]/gi,"-")}`;
+  const stops=points.map(point=>`<stop offset="${Math.max(0,Math.min(1,point.distanceKm/maximum))*100}%" stop-color="${color}" stop-opacity="${(Math.max(0,Math.min(1,point.probabilityPerHour))*.38).toFixed(3)}"/>`).join("");
+  const boundaries=points.filter(point=>point.distanceKm>0).map(point=>`<circle class="detection-boundary" cx="${center.x}" cy="${center.y}" r="${point.distanceKm}" fill="none" stroke="${color}" stroke-opacity="${(.18+Math.max(0,Math.min(1,point.probabilityPerHour))*.62).toFixed(3)}"><title>${point.distanceKm} km — ${Math.round(point.probabilityPerHour*100)} % za hodinu</title></circle>`).join("");
+  return `<defs><radialGradient id="${gradientId}" gradientUnits="userSpaceOnUse" cx="${center.x}" cy="${center.y}" r="${maximum}">${stops}</radialGradient></defs><circle class="detection-range" cx="${center.x}" cy="${center.y}" r="${maximum}" fill="url(#${gradientId})"/>${boundaries}`;
 }
 
 export function adminOverlaySvg(state: MatchState): string {

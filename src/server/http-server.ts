@@ -1,7 +1,11 @@
+import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { configForMap } from "../domain/map-config.js";
+import { generateOrganicMap, type OrganicMapOptions } from "../domain/organic-map.js";
+import { simulatePlayers } from "../domain/player-simulator.js";
 import type { UnitType } from "../domain/types.js";
 import { page } from "./page.js";
 import type { MatchRuntime } from "./runtime.js";
@@ -33,6 +37,37 @@ function requiredString(data: Record<string, unknown>, key: string): string {
   return data[key];
 }
 
+function requiredNumber(data:Record<string,unknown>,key:string,minimum:number,maximum:number,integer=false):number {
+  const value=data[key];
+  if (typeof value!=="number"||!Number.isFinite(value)||value<minimum||value>maximum||(integer&&!Number.isInteger(value))) throw new Error(`Neplatná hodnota: ${key}`);
+  return value;
+}
+
+function organicOptions(data:Record<string,unknown>):OrganicMapOptions {
+  const seed=requiredString(data,"seed").trim();
+  if (seed==="") throw new Error("Chybí údaj: seed");
+  if (seed.length>80) throw new Error("Semínko mapy je příliš dlouhé");
+  const gridSize=requiredNumber(data,"gridSize",31,101,true);
+  if (gridSize%2===0) throw new Error("Jemnost tras musí být liché číslo");
+  const values={
+    seed,widthKm:requiredNumber(data,"widthKm",80,1_000),heightKm:requiredNumber(data,"heightKm",80,1_000),gridSize,
+    poiCount:requiredNumber(data,"poiCount",0,500,true),centerDensityBias:requiredNumber(data,"centerDensityBias",0,6),
+    thirdConnectionRatio:requiredNumber(data,"thirdConnectionRatio",0,1),
+    loopRatio:requiredNumber(data,"loopRatio",0,.75),lakeCount:requiredNumber(data,"lakeCount",0,8,true),
+    mountainCount:requiredNumber(data,"mountainCount",0,12,true),forestCount:requiredNumber(data,"forestCount",0,24,true),
+    roadReuse:requiredNumber(data,"roadReuse",.15,.9),forestCost:requiredNumber(data,"forestCost",1,4),
+  };
+  const signature=createHash("sha256").update(JSON.stringify(values)).digest("hex").slice(0,10);
+  const slug=seed.toLowerCase().replace(/[^a-z0-9]+/g,"-").replace(/^-|-$/g,"").slice(0,32)||"mapa";
+  return {...values,id:`organic-ui-${slug}-${signature}`,name:`Generovaná krajina — ${seed}`};
+}
+
+function generatedMap(data:Record<string,unknown>) {
+  const options=organicOptions(data); const map=generateOrganicMap(options);
+  const campNodeId=map.defaultCampNodeId; const playable=campNodeId!==undefined&&map.edges.length>0;
+  return {map,campNodeId,stats:{pois:map.nodes.filter(node=>node.kind==="poi").length,nodes:map.nodes.length,roads:map.edges.length,playable}};
+}
+
 function czechError(error: unknown): string {
   const message = (error as Error).message;
   const translations: Record<string,string> = {
@@ -41,6 +76,14 @@ function czechError(error: unknown): string {
     "Scout stay exceeds tier limit":"Doba průzkumu překračuje limit úrovně.",
     "Construction target is beyond deployment range":"Cíl stavby leží mimo dosah základny.",
     "Expected match phase running":"Hra právě neběží.",
+    "Expected match phase draft":"Mapu lze měnit pouze během přípravy.",
+    "Playable map requires at least two POIs":"Hratelná mapa potřebuje alespoň dva významné body.",
+    "Movement speeds must be between 1 and 5000 km/h":"Rychlosti pohybu musí být mezi 1 a 5000 km/h.",
+    "Simulation trials must be between 1 and 30":"Počet opakování simulace musí být mezi 1 a 30.",
+    "Simulation duration must be between 10 and 240 minutes":"Délka simulace musí být mezi 10 a 240 minutami.",
+    "Simulation needs at least one camp candidate":"Mapa nemá žádné vhodné místo pro simulovaný tábor.",
+    "Coin income rates are invalid":"Sazby příjmu mincí musí obsahovat jednu až šest hodnot od 0 do 10000.",
+    "Unknown team":"Neznámý tým.",
     "Report not found":"Hlášení nebylo nalezeno.",
     "Unknown station":"Stanoviště nebylo nalezeno.",
     "TPS must be between 0.25 and 50":"TPS musí být mezi 0,25 a 50.",
@@ -65,12 +108,53 @@ export function createReconServer(runtime: MatchRuntime) {
         const contents = await readFile(path.join(currentDirectory, "..", "client", `${asset[1]}.js`));
         response.writeHead(200, { "content-type":"text/javascript; charset=utf-8", "cache-control":"no-store" }); response.end(contents); return;
       }
-      if (url.pathname === "/domain/graph.js") {
-        const contents=await readFile(path.join(currentDirectory,"..","domain","graph.js"));
+      const domainAsset=url.pathname.match(/^\/domain\/(graph|map-config)\.js$/);
+      if (domainAsset) {
+        const contents=await readFile(path.join(currentDirectory,"..","domain",`${domainAsset[1]}.js`));
         response.writeHead(200,{"content-type":"text/javascript; charset=utf-8","cache-control":"no-store"}); response.end(contents); return;
       }
       if (url.pathname === "/api/admin/state" && request.method === "GET") {
         json(response, 200, { state: runtime.engine.state, ticksPerSecond: runtime.currentTicksPerSecond, standings: runtime.engine.standings() }); return;
+      }
+      if (url.pathname === "/api/admin/map/preview" && request.method === "POST") {
+        if (runtime.engine.state.phase!=="draft") throw new Error("Expected match phase draft");
+        const generated=generatedMap(await body(request));
+        json(response,200,{map:generated.map,stats:generated.stats}); return;
+      }
+      if (url.pathname === "/api/admin/map/apply" && request.method === "POST") {
+        if (runtime.engine.state.phase!=="draft") throw new Error("Expected match phase draft");
+        const data=await body(request); const requestId=requiredString(data,"requestId"); const generated=generatedMap(data);
+        const campNodeId=generated.campNodeId; if (!campNodeId) throw new Error("Playable map requires at least two POIs");
+        await runtime.execute(async engine=>{ await engine.idempotent(requestId,async()=>engine.configureMap(generated.map,configForMap(generated.map,campNodeId,engine.state.config),campNodeId)); });
+        json(response,200,{ok:true,mapId:generated.map.id}); return;
+      }
+      if (url.pathname === "/api/admin/config/speeds" && request.method === "POST") {
+        if (runtime.engine.state.phase!=="draft") throw new Error("Expected match phase draft");
+        const data=await body(request); const requestId=requiredString(data,"requestId");
+        const speeds={scout:requiredNumber(data,"scout",1,5_000),patrol:requiredNumber(data,"patrol",1,5_000),builder:requiredNumber(data,"builder",1,5_000),bandit:requiredNumber(data,"bandit",1,5_000)};
+        await runtime.execute(async engine=>{await engine.idempotent(requestId,async()=>engine.configureMovementSpeeds(speeds));});
+        json(response,200,{ok:true}); return;
+      }
+      if (url.pathname==="/api/admin/simulation/run"&&request.method==="POST") {
+        if (runtime.engine.state.phase!=="draft") throw new Error("Expected match phase draft");
+        const data=await body(request); const generated=generatedMap(data);
+        if (!generated.campNodeId) throw new Error("Playable map requires at least two POIs");
+        const teamId=requiredString(data,"teamId");
+        const team=runtime.engine.state.teams.find(candidate=>candidate.id===teamId);
+        if (!team) throw new Error("Unknown team");
+        const config=configForMap(generated.map,generated.campNodeId,runtime.engine.state.config);
+        config.speedKmPerHour={
+          scout:requiredNumber(data,"scout",1,5_000),patrol:requiredNumber(data,"patrol",1,5_000),
+          builder:requiredNumber(data,"builder",1,5_000),bandit:requiredNumber(data,"bandit",1,5_000),
+        };
+        if (!Array.isArray(data.coinIncomeRates)||!data.coinIncomeRates.every(rate=>typeof rate==="number"&&Number.isFinite(rate))) throw new Error("Coin income rates are invalid");
+        const result=await simulatePlayers({
+          map:generated.map,config,team,ticksPerSecond:requiredNumber(data,"ticksPerSecond",.25,50),
+          trials:requiredNumber(data,"trials",1,30,true),maxRealMinutes:requiredNumber(data,"maxRealMinutes",10,240,true),
+          coinIncomeRates:data.coinIncomeRates as number[],
+          seed:`${generated.map.id}:${teamId}`,
+        });
+        json(response,200,{result}); return;
       }
       if (url.pathname === "/api/admin/action" && request.method === "POST") {
         const data = await body(request); const requestId = requiredString(data, "requestId");
