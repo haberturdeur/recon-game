@@ -430,7 +430,7 @@ export class MatchEngine {
         if (source.missionId) payload.missionId = source.missionId;
         await this.commit("observation.detected", payload);
         if (!source.missionId) {
-          const label = source.type === "base" ? "Hlavní základna" : "Předsunutá hláska";
+          const label = source.type === "base" ? "Hlavní základna" : "Předsunutá strážní věž";
           const report = immediateObservationReport(this.state, this.newId("report"), source.teamId, label, observation);
           await this.commit("report.created", { report });
         }

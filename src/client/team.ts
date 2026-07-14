@@ -21,7 +21,7 @@ const teamStyles = String.raw`
 .team-map svg.map { display:block; width:100%; height:100%; min-height:0; border:0; border-radius:0; }
 .team-topbar { right:auto; max-width:calc(100vw - 5rem); }
 .team-topbar h1 { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.team-topbar #story-time { display:inline-flex; align-self:center; align-items:center; justify-content:center; line-height:1; white-space:nowrap; }
+.team-topbar #story-time { display:grid; align-self:stretch; place-items:center; line-height:normal; white-space:nowrap; }
 .team-status-toggle { position:fixed; z-index:20; top:.75rem; right:.75rem; box-shadow:0 3px 14px #29251d55; }
 .team-sidebar .admin-panel-content { display:grid; gap:.75rem; }
 .team-sidebar .team-order-card { min-width:0; padding:.85rem 1rem 1rem; border:0; border-radius:0; background:transparent; box-shadow:none; }
@@ -40,8 +40,9 @@ const teamStyles = String.raw`
   .team-topbar { top:.4rem; left:.4rem; right:.4rem; width:auto; max-width:none; padding:.55rem; gap:.4rem; }
   .team-topbar h1 { display:block; min-width:0; max-width:8rem; font-size:.95rem; }
   .team-topbar .status { padding:.18rem .4rem; white-space:nowrap; }
-  .team-topbar #story-time { min-height:calc(2.05rem + 2px); font-size:.82rem; transform:translateY(-.5px); }
+  .team-topbar #story-time { min-height:calc(2.05rem + 2px); font-size:.82rem; }
   .team-status-toggle { position:static; margin-left:auto; box-shadow:none; }
+  .team-sidebar { max-height:calc(100vh - 5.55rem); max-height:calc(100dvh - 5.55rem - env(safe-area-inset-bottom)); padding-bottom:max(var(--layout-space),env(safe-area-inset-bottom)); scroll-padding-bottom:max(var(--layout-space),env(safe-area-inset-bottom)); }
   .team-sidebar .admin-panel-content { padding:.7rem .8rem .85rem; }
   .team-sidebar .report .actions { display:grid; grid-template-columns:1fr; }
   .team-sidebar .report .actions button { width:100%; min-height:44px; }
@@ -69,7 +70,7 @@ app.innerHTML = `<div class="team-shell">
 <details class="admin-panel" open><summary>Cíl rozkazu — <strong id="selected-node">nic</strong></summary><div class="admin-panel-content"><p class="muted team-map-help">Klepnutím vyberte nejbližší bod cesty. Kolečkem nebo gestem mapu přibližte, tažením posuňte.</p></div></details>
 <details class="admin-panel" open><summary>Průzkumník</summary><div class="admin-panel-content team-order-card"><label>Jednotka<select id="scout-unit"></select></label><label>Doba na místě (minut)<input id="scout-stay" type="number" min="0" value="60"></label><button id="send-scout">Zobrazit a potvrdit rozkaz</button></div></details>
 <details class="admin-panel"><summary>Patrola</summary><div class="admin-panel-content team-order-card"><label>Jednotka<select id="patrol-unit"></select></label><p>Body: <span id="patrol-waypoints">žádné</span></p><div class="actions"><button class="secondary" id="add-waypoint">Přidat vybraný bod</button><button id="send-patrol">Zobrazit a potvrdit rozkaz</button></div></div></details>
-<details class="admin-panel"><summary>Stavba hlásky</summary><div class="admin-panel-content team-order-card"><label>Stavební četa<select id="builder-unit"></select></label><button id="send-builder">Zobrazit a potvrdit rozkaz</button></div></details>
+<details class="admin-panel"><summary>Stavba strážní věže</summary><div class="admin-panel-content team-order-card"><label>Stavební četa<select id="builder-unit"></select></label><button id="send-builder">Zobrazit a potvrdit rozkaz</button></div></details>
 <details class="admin-panel"><summary>Stavba návnady</summary><div class="admin-panel-content team-order-card"><p class="muted">Aktivní návnada přesměruje nejbližšího dosud nevypraveného banditu a poté se spotřebuje.</p><label>Stavební četa<select id="bait-builder-unit"></select></label><button id="send-bait">Zobrazit a potvrdit rozkaz</button></div></details>
 <details class="admin-panel"><summary>Přesun jednotky</summary><div class="admin-panel-content team-order-card"><label>Jednotka<select id="transfer-unit"></select></label><label>Cílová základna<select id="transfer-station"></select></label><button id="send-transfer">Zobrazit a potvrdit rozkaz</button></div></details>
 <details class="admin-panel"><summary>Nábor</summary><div class="admin-panel-content team-order-card"><label>Typ<select id="recruit-type"><option value="scout">Průzkumník</option><option value="patrol">Patrola</option><option value="builder">Stavební četa</option></select></label><label>Úroveň<select id="recruit-tier"><option value="basic">Základní</option><option value="advanced">Pokročilá</option></select></label><button id="recruit">Zahájit nábor</button></div></details>

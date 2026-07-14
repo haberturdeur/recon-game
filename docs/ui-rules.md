@@ -48,3 +48,6 @@ These rules apply to the admin and team web interfaces. Read them before changin
 - On phones, the team navbar is one continuous rounded bar with an equal small
   inset from the viewport on every side. Its order and status menu toggles stay
   inside that bar at opposite ends and use the same button styling.
+- Mobile scroll panels must use the dynamic viewport height (`dvh`) and reserve
+  the bottom safe area. Content at the end of an expanded panel must remain
+  reachable above the browser toolbar and the device's system navigation area.

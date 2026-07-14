@@ -60,7 +60,7 @@ app.innerHTML = `<div class="admin-shell">
   </div></details>
   <div class="detection-inspector">
     <label>Tým pro ukázku<select id="detection-team"></select></label>
-    <label>Entita<select id="detection-source"><option value="base">Hlavní základna</option><option value="outpost">Předsunutá hláska</option><option value="scout">Průzkumník na místě</option><option value="patrol">Patrola</option></select></label>
+    <label>Entita<select id="detection-source"><option value="base">Hlavní základna</option><option value="outpost">Předsunutá strážní věž</option><option value="scout">Průzkumník na místě</option><option value="patrol">Patrola</option></select></label>
     <span id="detection-summary" class="muted"></span>
   </div>
   <p class="muted compact">Přesuňte kurzor nad mapu nebo klepněte na místo. Průhlednost kruhu odpovídá pravděpodobnosti spatření za hodinu.</p>

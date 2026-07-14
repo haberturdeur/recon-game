@@ -252,7 +252,7 @@ export function stationsSvg(map: RoadMap, stations: Station[],teams:TeamConfig[]
     const team=teams[teamIndex];
     const radius=baseRadius*(teamIndex<0?1:Math.max(.45,1-teamIndex*.11));
     const fill=team?.color??(station.kind === "base" ? "#2563eb" : "#6d733c");
-    return `<rect data-map-marker data-station-kind="${station.kind}" class="station" x="${node.x-radius}" y="${node.y-radius}" width="${radius*2}" height="${radius*2}" fill="${fill}"><title>${team?`${team.displayName} — `:""}${station.kind === "base" ? "hlavní základna" : "předsunutá hláska"}</title></rect>`;
+    return `<rect data-map-marker data-station-kind="${station.kind}" class="station" x="${node.x-radius}" y="${node.y-radius}" width="${radius*2}" height="${radius*2}" fill="${fill}"><title>${team?`${team.displayName} — `:""}${station.kind === "base" ? "hlavní základna" : "předsunutá strážní věž"}</title></rect>`;
   }).join("");
 }
 
