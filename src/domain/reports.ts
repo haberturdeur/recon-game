@@ -1,4 +1,5 @@
 import type { BufferedObservation, MatchState, Report, RoadNode } from "./types.js";
+import { mapGridLayout } from "./graph.js";
 
 function storyTime(totalMinutes: number): string {
   const day = Math.floor(totalMinutes / 1_440) + 1;
@@ -9,22 +10,10 @@ function storyTime(totalMinutes: number): string {
 }
 
 function gridReference(state: MatchState, node: RoadNode): string {
-  const xs = state.map.nodes.map((candidate) => candidate.x);
-  const ys = state.map.nodes.map((candidate) => candidate.y);
-  const column = Math.max(0, Math.floor((node.x - Math.min(...xs)) / state.map.gridCellKm));
-  const row = Math.max(0, Math.floor((node.y - Math.min(...ys)) / state.map.gridCellKm)) + 1;
-  return `${columnName(column)}${row}`;
-}
-
-function columnName(index: number): string {
-  let value = index + 1;
-  let result = "";
-  while (value > 0) {
-    value -= 1;
-    result = String.fromCharCode(65 + (value % 26)) + result;
-    value = Math.floor(value / 26);
-  }
-  return result;
+  const grid=mapGridLayout(state.map);
+  const column=Math.min(grid.columns-1,Math.max(0,Math.floor((node.x-grid.minX)/grid.cellSize)));
+  const row=Math.min(grid.rows,Math.max(1,Math.floor((node.y-grid.minY)/grid.cellSize)+1));
+  return `${String.fromCharCode(65+column)}${row}`;
 }
 
 function nodeDescription(state: MatchState, nodeId: string): string {

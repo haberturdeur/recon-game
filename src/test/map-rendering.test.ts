@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { detectionCurveSvg, mapSvg, missionProgress, missionRouteTooltipCs, stationsSvg } from "../client/shared.js";
 import { baseRoundTripKm } from "../domain/map-config.js";
+import { mapGridLayout } from "../domain/graph.js";
 import { MatchEngine } from "../domain/engine.js";
 import { defaultConfig, exampleTeams, syntheticMap } from "../domain/synthetic-map.js";
 
@@ -68,6 +69,25 @@ test("all placeable road nodes share one visual",()=>{
   assert.equal(new Set(renderedNodes.map((match)=>match[2])).size,1);
   assert.equal((svg.match(/<title>Bod pro umístění<\/title>/g) ?? []).length,3);
   assert.doesNotMatch(svg,/osm-node|osm-junction|poi-node|placeable-node/);
+});
+
+test("map grid is capped at A-Z and uses pointer-inert vector labels",()=>{
+  const map={
+    id:"large-grid",name:"Large grid",defaultBaseNodeId:"A",gridCellKm:1,
+    nodes:[{id:"A",x:0,y:0},{id:"B",x:1_000,y:1_000}],
+    edges:[{a:"A",b:"B",distanceKm:1_414}],
+  };
+  const grid=mapGridLayout(map);
+  const svg=mapSvg({map,stations:[]});
+  assert.equal(grid.columns,26);
+  assert.equal(grid.rows,26);
+  assert.match(svg,/data-grid-label="A"/);
+  assert.match(svg,/data-grid-label="Z"/);
+  assert.doesNotMatch(svg,/data-grid-label="AA"/);
+  assert.doesNotMatch(svg,/<text\b/);
+  const letterPath=svg.match(/data-grid-label="A"[^>]*d="([^"]+)"/)?.[1];
+  const rowPath=svg.match(/data-grid-label="1"[^>]*d="([^"]+)"/)?.[1];
+  assert.ok(letterPath&&rowPath&&letterPath!==rowPath,"top-left A and 1 labels must use separate positions");
 });
 
 test("detection curves render probability alpha at true map distances",()=>{

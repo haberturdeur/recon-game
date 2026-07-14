@@ -1,5 +1,5 @@
 import type { Bait, DetectionPoint, MatchState, Mission, Point, RoadMap, Station, TeamConfig, TeamView, TrajectorySegment } from "../domain/types.js";
-import { edgeGeometry, pointAlongEdge } from "../domain/graph.js";
+import { edgeGeometry, mapGridLayout, pointAlongEdge } from "../domain/graph.js";
 
 export function storyTime(totalMinutes: number): string {
   const day = Math.floor(totalMinutes / 1_440) + 1;
@@ -47,15 +47,7 @@ export function mapSvg(input: {
   map:RoadMap;stations:Station[];teams?:TeamConfig[];baits?:Bait[];routes?:Array<string[]|MapRoute>;selectedNode?:string;adminState?:MatchState;
 }): string {
   const { map } = input;
-  const visualPoints = map.features?.flatMap((feature) => feature.points) ?? [];
-  const allPoints = [...map.nodes, ...visualPoints];
-  const rawWidth = Math.max(...allPoints.map((point) => point.x)) - Math.min(...allPoints.map((point) => point.x));
-  const rawHeight = Math.max(...allPoints.map((point) => point.y)) - Math.min(...allPoints.map((point) => point.y));
-  const margin = map.source ? Math.max(0.1, Math.max(rawWidth, rawHeight) * 0.03) : 8;
-  const minX = Math.min(...allPoints.map((point) => point.x)) - margin;
-  const minY = Math.min(...allPoints.map((point) => point.y)) - margin;
-  const maxX = Math.max(...allPoints.map((point) => point.x)) + margin;
-  const maxY = Math.max(...allPoints.map((point) => point.y)) + margin;
+  const {minX,minY,maxX,maxY}=mapGridLayout(map);
   const width = maxX - minX;
   const height = maxY - minY;
   const fallbackEdges = map.edges.map((edge) => {
@@ -91,16 +83,61 @@ function featureSvg(map: RoadMap): string {
   }).join("");
 }
 
-function gridSvg(map: RoadMap, minX: number, minY: number, maxX: number, maxY: number): string {
-  const cell = map.gridCellKm;
-  const startX = Math.floor(minX/cell)*cell;
-  const startY = Math.floor(minY/cell)*cell;
+const gridGlyphs:Record<string,string[]>={
+  A:["010","101","111","101","101"],B:["110","101","110","101","110"],C:["011","100","100","100","011"],
+  D:["110","101","101","101","110"],E:["111","100","110","100","111"],F:["111","100","110","100","100"],
+  G:["011","100","101","101","011"],H:["101","101","111","101","101"],I:["111","010","010","010","111"],
+  J:["001","001","001","101","010"],K:["101","101","110","101","101"],L:["100","100","100","100","111"],
+  M:["101","111","111","101","101"],N:["101","111","111","111","101"],O:["010","101","101","101","010"],
+  P:["110","101","110","100","100"],Q:["010","101","101","111","011"],R:["110","101","110","101","101"],
+  S:["011","100","010","001","110"],T:["111","010","010","010","010"],U:["101","101","101","101","111"],
+  V:["101","101","101","101","010"],W:["101","101","111","111","101"],X:["101","101","010","101","101"],
+  Y:["101","101","010","010","010"],Z:["111","001","010","100","111"],
+  "0":["111","101","101","101","111"],"1":["010","110","010","010","111"],"2":["110","001","010","100","111"],
+  "3":["110","001","010","001","110"],"4":["101","101","111","001","001"],"5":["111","100","110","001","110"],
+  "6":["011","100","110","101","010"],"7":["111","001","010","010","010"],"8":["010","101","010","101","010"],
+  "9":["010","101","011","001","110"],
+};
+
+function gridLabelSvg(label:string,x:number,y:number,cell:number):string {
+  const pixel=cell*.034;
+  const gap=pixel*.32;
+  const characterWidth=pixel*3+gap;
+  const path=[...label].flatMap((character,characterIndex)=>(gridGlyphs[character]??[]).flatMap((row,rowIndex)=>[...row].flatMap((value,columnIndex)=>{
+    if (value!=="1") return [];
+    const left=x+characterIndex*characterWidth+columnIndex*pixel;
+    const top=y+rowIndex*pixel;
+    return `M${left} ${top}h${pixel*.82}v${pixel*.82}h-${pixel*.82}z`;
+  }))).join("");
+  return `<path class="map-grid-label" data-grid-label="${label}" aria-hidden="true" d="${path}"/>`;
+}
+
+function gridLabelWidth(label:string,cell:number):number {
+  const pixel=cell*.034;
+  const gap=pixel*.32;
+  return Math.max(0,label.length-1)*(pixel*3+gap)+pixel*2.82;
+}
+
+function gridSvg(map: RoadMap, _minX: number, _minY: number, _maxX: number, _maxY: number): string {
+  const {minX,minY,maxX,maxY,cellSize:cell,columns,rows}=mapGridLayout(map);
   const lines: string[] = [];
-  for (let x=startX,column=0; x<=maxX; x+=cell,column+=1) {
-    lines.push(`<line class="map-grid" x1="${x}" y1="${minY}" x2="${x}" y2="${maxY}"/><text class="map-grid-label" style="font-size:${Math.max(0.12,cell*0.18)}px" x="${x+cell*0.08}" y="${minY+cell*0.25}">${String.fromCharCode(65+(column%26))}</text>`);
+  for (let column=0;column<=columns;column+=1) {
+    const x=Math.min(maxX,minX+column*cell);
+    lines.push(`<line class="map-grid" x1="${x}" y1="${minY}" x2="${x}" y2="${maxY}"/>`);
+    if (column<columns) {
+      const label=String.fromCharCode(65+column);
+      const availableWidth=Math.min(cell,maxX-x);
+      lines.push(gridLabelSvg(label,x+(availableWidth-gridLabelWidth(label,cell))/2,minY+cell*.07,cell));
+    }
   }
-  for (let y=startY,row=1; y<=maxY; y+=cell,row+=1) {
-    lines.push(`<line class="map-grid" x1="${minX}" y1="${y}" x2="${maxX}" y2="${y}"/><text class="map-grid-label" style="font-size:${Math.max(0.12,cell*0.18)}px" x="${minX+cell*0.08}" y="${y+cell*0.25}">${row}</text>`);
+  for (let row=0;row<=rows;row+=1) {
+    const y=Math.min(maxY,minY+row*cell);
+    lines.push(`<line class="map-grid" x1="${minX}" y1="${y}" x2="${maxX}" y2="${y}"/>`);
+    if (row<rows) {
+      const label=String(row+1);
+      const availableHeight=Math.min(cell,maxY-y);
+      lines.push(gridLabelSvg(label,minX+cell*.07,y+(availableHeight-cell*.164)/2,cell));
+    }
   }
   return lines.join("");
 }

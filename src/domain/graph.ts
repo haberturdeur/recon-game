@@ -10,6 +10,34 @@ interface Neighbor {
   distanceKm: number;
 }
 
+export const maximumMapGridCells = 26;
+
+export function mapGridLayout(map:RoadMap):{
+  minX:number;minY:number;maxX:number;maxY:number;cellSize:number;columns:number;rows:number;
+} {
+  const featurePoints=map.features?.flatMap(feature=>feature.points)??[];
+  const points=[...map.nodes,...featurePoints];
+  const rawMinX=Math.min(...points.map(point=>point.x));
+  const rawMinY=Math.min(...points.map(point=>point.y));
+  const rawMaxX=Math.max(...points.map(point=>point.x));
+  const rawMaxY=Math.max(...points.map(point=>point.y));
+  const rawWidth=rawMaxX-rawMinX;
+  const rawHeight=rawMaxY-rawMinY;
+  const margin=map.source?Math.max(.1,Math.max(rawWidth,rawHeight)*.03):8;
+  const minX=rawMinX-margin;
+  const minY=rawMinY-margin;
+  const maxX=rawMaxX+margin;
+  const maxY=rawMaxY+margin;
+  const width=maxX-minX;
+  const height=maxY-minY;
+  const cellSize=Math.max(map.gridCellKm,width/maximumMapGridCells,height/maximumMapGridCells);
+  return {
+    minX,minY,maxX,maxY,cellSize,
+    columns:Math.min(maximumMapGridCells,Math.max(1,Math.ceil(width/cellSize-1e-9))),
+    rows:Math.min(maximumMapGridCells,Math.max(1,Math.ceil(height/cellSize-1e-9))),
+  };
+}
+
 function nodeById(map: RoadMap, id: string) {
   const node = map.nodes.find((candidate) => candidate.id === id);
   if (!node) throw new Error(`Unknown road node: ${id}`);

@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { MatchEngine } from "./engine.js";
-import { shortestDistances, straightLineKm } from "./graph.js";
+import { mapGridLayout, shortestDistances, straightLineKm } from "./graph.js";
 import type { GameConfig, Mission, RoadMap, TeamConfig, Unit, UnitType } from "./types.js";
 
 export type SimulationPolicy="oracle"|"random"|"coverage"|"intelligence";
@@ -122,10 +122,10 @@ function updateIntelligenceFromReports(engine:MatchEngine,teamId:string,model:Si
       if (observation.kind!=="bandit"||typeof observation.nodeId!=="string") continue;
       const node=engine.state.map.nodes.find(candidate=>candidate.id===observation.nodeId); if (!node) continue;
       banditReports+=1;
-      const grid=engine.state.map.gridCellKm;
+      const grid=mapGridLayout(engine.state.map);
       const approximate={
-        x:model.minimumX+(Math.floor((node.x-model.minimumX)/grid)+.5)*grid,
-        y:model.minimumY+(Math.floor((node.y-model.minimumY)/grid)+.5)*grid,
+        x:grid.minX+(Math.floor((node.x-grid.minX)/grid.cellSize)+.5)*grid.cellSize,
+        y:grid.minY+(Math.floor((node.y-grid.minY)/grid.cellSize)+.5)*grid.cellSize,
       };
       const direction=typeof observation.direction==="string"?directionVectors[observation.direction]:undefined;
       const maximumDistance=engine.state.config.banditDestinationMaxKm*1.25;
