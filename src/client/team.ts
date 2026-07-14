@@ -76,10 +76,10 @@ app.innerHTML = `<div class="team-shell">
 <details class="admin-panel"><summary>Nábor</summary><div class="admin-panel-content team-order-card"><label>Typ<select id="recruit-type"><option value="scout">Průzkumník</option><option value="patrol">Patrola</option><option value="builder">Stavební četa</option></select></label><label>Úroveň<select id="recruit-tier"><option value="basic">Základní</option><option value="advanced">Pokročilá</option></select></label><button id="recruit">Zahájit nábor</button></div></details>
 </aside>
 <aside id="team-status-sidebar" class="admin-sidebar admin-setup-sidebar team-sidebar" aria-label="Stav týmu a hlášení">
-<details class="admin-panel" open><summary>Hlášení</summary><div class="admin-panel-content"><div id="reports"></div></div></details>
 <details class="admin-panel" open><summary>Trasy aktivních jednotek</summary><div class="admin-panel-content"><div id="missions" class="mission-route-list"></div></div></details>
 <details class="admin-panel" open><summary>Jednotky</summary><div class="admin-panel-content"><div class="team-table-wrap"><table><thead><tr><th>Jednotka</th><th>Typ</th><th>Stav</th><th>Stanoviště</th></tr></thead><tbody id="units"></tbody></table></div></div></details>
 <details class="admin-panel"><summary>Návnady</summary><div class="admin-panel-content"><div id="baits" class="team-baits"></div></div></details>
+<details class="admin-panel" open><summary>Hlášení</summary><div class="admin-panel-content"><div id="reports"></div></div></details>
 </aside>
 <small id="map-attribution" class="muted admin-attribution"></small>
 </div>`;
