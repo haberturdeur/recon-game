@@ -34,6 +34,10 @@ public:
     // Raw Ultralight operations for the future Gwenlian card/world codecs.
     bool read_page(uint8_t page, std::array<uint8_t, 4> &data);
     bool write_page_verified(uint8_t page, const std::array<uint8_t, 4> &data);
+    bool read_page_for_uid(uint8_t page, std::array<uint8_t, 4> &data,
+                           const std::string &expected_uid);
+    bool write_page_verified_for_uid(uint8_t page, const std::array<uint8_t, 4> &data,
+                                     const std::string &expected_uid);
 
 private:
     bool select_card();

@@ -62,20 +62,45 @@ The admin interface includes a runtime speed selector from 0.25 to 50 TPS. Each
 tick still represents one simulated minute; changing TPS only changes how fast
 real time drives the simulation. TPS resets to 1 after a server restart.
 
-Each team has a separate resource store tracking seven Wild West card counters:
-provisions, silver, gold, stone, cut stone, lumber, and hardwood. The admin's
-**Sklad a hospodářství** panel shows live totals and can change recruitment,
+Each team has one authoritative physical DEPO chest tracking provisions,
+silver, hides, and lumber in persistent NVS. The admin's **Sklad a
+hospodářství** panel shows the latest chest totals and can change recruitment,
 outpost, and travel prices during a running match. Travel spends provisions;
-patrol/scout recruitment spends silver or gold; outposts spend stone and lumber.
+patrol/scout recruitment spends silver; outposts spend hides and lumber.
 Open `http://localhost:8787/depo-mux` in a Web Serial capable browser on the
 organizer PC. DEPO boxes communicate only
-over USB; the page can connect multiple boxes, assigns every stable DEPO ID to
-one of the configured teams, and forwards their batched, idempotent requests
-through `POST /api/world/depo-mux`. Deposits and order costs affect only the
-assigned team's inventory. The assignment is retained in browser local storage.
+over USB; the page connects one chest per team, assigns every stable DEPO ID,
+and forwards status, withdrawal requests, and confirmations through
+`POST /api/world/depo-mux`. Mined resources are deposited directly from cards
+into the chest. Presenting an empty card fills every resource independently up
+to that card's Strength capacity and the amount available in the chest. Game
+orders create idempotent physical withdrawal requests; the server never credits
+card deposits or overwrites the chest balance. The assignment is retained in browser local storage.
 Status replies include the selected team's color, which is applied to
-the physical box display. The local LAN storage endpoints intentionally require
-no authentication.
+the physical box display. New bandit and camp sightings are also delivered with
+the same narrative title and body as the web report. DEPO plays an arrival sound
+and shows each popup for at least ten seconds, scrolling longer stories before
+acknowledgement, one at a time, so no organizer needs to
+watch the team web page and relay them manually. The USB hub page still provides
+the technical serial bridge to the server. The local LAN storage endpoints
+intentionally require no authentication.
+
+The separate offline Enchanter box upgrades the four stats stored on a player
+card. It presents Strength, Intelligence, Agility, and Luck as touch buttons,
+greys out unaffordable or maxed choices, and shows each price against the
+resources currently carried by the card. Strength spends provisions,
+Intelligence spends silver, Agility spends hides, and Luck spends lumber. Each
+upgrade adds one stat point and costs the card's full per-resource carrying
+capacity, equal to its current Strength. Card writes are journaled so an
+interrupted upgrade resumes on the same card without charging twice. Cards with
+zero Strength cannot be enchanted.
+
+A separate Card Initializer firmware forcibly prepares player cards without
+adding an overwrite mode to DEPO. It assigns persistent sequential player
+numbers, starts all four stats at 1, clears resources, and writes both
+transactional banks before publishing the Gwenlian header. Interrupted
+formatting resumes on the same card. Already-valid cards are deliberately
+overwritten, including their stats and resources.
 
 During preparation, **Rychlosti pohybu** configures separate movement speeds
 for scouts, patrols, builders, and bandits in kilometres per simulated hour.
@@ -99,8 +124,8 @@ kept as a legitimate result when the configured detection curves produce no
 sightings. Camps are
 sampled uniformly from eligible POIs, and every strategy receives the same
 camp sequence. The simulated team starts with an empty resource store and
-continuously earns provisions, silver, gold, stone, cut stone, lumber, and
-hardwood according to each configured comparison scenario. Missions,
+continuously earns provisions, silver, hides, and lumber according to each
+configured comparison scenario. Missions,
 construction, and recruitment use the same atomic resource allocation as the
 real game. Every run also includes an unlimited-resource control. Every ten
 real minutes the strategy may attempt to recruit another unit; the current

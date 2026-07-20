@@ -56,8 +56,8 @@ test("admin start locks the previewed map and speeds, then replay restores them"
 
     const speeds={scout:24,patrol:18,builder:12,bandit:20};
     const resourceIncomeScenarios=[
-      {provisions:5,silver:2,gold:0,stone:1,cut_stone:0,lumber:1,hardwood:0},
-      {provisions:20,silver:10,gold:2,stone:10,cut_stone:2,lumber:10,hardwood:2},
+      {provisions:5,silver:2,hide:1,lumber:1},
+      {provisions:20,silver:10,hide:10,lumber:10},
     ];
     const simulationResponse=await fetch(`${base}/api/admin/simulation/run`,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({mapPreviewId:selectedMapId,...defaultMovementSpeedsForMap(preview.map),teamId:"modra",ticksPerSecond:1,trials:1,maxRealMinutes:10,resourceIncomeScenarios})});
     assert.equal(simulationResponse.status,200);

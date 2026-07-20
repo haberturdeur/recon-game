@@ -1,6 +1,7 @@
 idf_component_register(
     SRCS
         "mfrc522_software_spi.cpp"
+        "enchantment_rules.cpp"
         "mining_rules.cpp"
         "rfid_reader.cpp"
         "sound_effects.cpp"

@@ -1,11 +1,10 @@
 export type MatchPhase = "draft" | "running" | "paused" | "ended" | "revealed";
 export type UnitType = "scout" | "patrol" | "builder";
-export type ResourceKind = "provisions" | "silver" | "gold" | "stone" | "cut_stone" | "lumber" | "hardwood";
-export type CostMaterial = "provisions" | "currency" | "stone" | "lumber";
+export type ResourceKind = "provisions" | "silver" | "hide" | "lumber";
+export type CostMaterial = "provisions" | "currency" | "hide" | "lumber";
 export type ResourceCost = Partial<Record<CostMaterial, number>>;
 export type ResourceAllocation = Partial<Record<ResourceKind, number>>;
 export type ResourceStorage = Record<ResourceKind, number>;
-export type ResourceDeposit = Partial<Record<ResourceKind, number>>;
 export type UnitStatus = "available" | "mission" | "recruiting";
 export type MissionType = "scout" | "patrol" | "construction" | "bait" | "transfer";
 export type ReportStatus = "new" | "read" | "delivered";
@@ -198,6 +197,25 @@ export interface Discovery {
   reportedAtMinute: number;
 }
 
+export interface ResourceChestState {
+  depoId:string;
+  revision:number;
+  resources:ResourceStorage;
+}
+
+export interface ResourceWithdrawal {
+  id:string;
+  teamId:string;
+  resources:ResourceAllocation;
+  sourceId:string;
+}
+
+export interface DepoNotification {
+  id:string;
+  titleCs:string;
+  bodyCs:string;
+}
+
 export interface MatchState {
   id: string;
   seed: string;
@@ -208,6 +226,9 @@ export interface MatchState {
   /** @deprecated Kept only for replaying saves created before team inventories. */
   resourceStorage: ResourceStorage;
   resourceStorageByTeam: Record<string, ResourceStorage>;
+  resourceChestByTeam:Record<string,ResourceChestState>;
+  resourceWithdrawals:ResourceWithdrawal[];
+  depoNotificationIds:string[];
   teams: TeamConfig[];
   campNodeId: string;
   stations: Station[];
@@ -239,6 +260,8 @@ export type DomainEventType =
   | "mission.cancelled"
   | "resources.deposited"
   | "resources.adjusted"
+  | "resources.chestSynced"
+  | "resources.withdrawalConfirmed"
   | "outpost.activated"
   | "bait.activated"
   | "bait.assigned"
@@ -250,6 +273,7 @@ export type DomainEventType =
   | "observation.detected"
   | "camp.discovered"
   | "report.created"
+  | "report.depoNotified"
   | "report.statusChanged"
   | "admin.intervention";
 

@@ -8,13 +8,13 @@ choice RECON_MINE_RESOURCE
         bool "Provisions"
 
     config RECON_MINE_RESOURCE_SILVER
-        bool "Silver / gold"
+        bool "Silver"
 
-    config RECON_MINE_RESOURCE_STONE
-        bool "Stone / cut stone"
+    config RECON_MINE_RESOURCE_HIDE
+        bool "Hide"
 
     config RECON_MINE_RESOURCE_LUMBER
-        bool "Lumber / hardwood"
+        bool "Lumber"
 endchoice
 
 endmenu

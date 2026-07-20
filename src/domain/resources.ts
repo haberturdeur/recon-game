@@ -1,14 +1,13 @@
 import type { CostMaterial, EconomyConfig, ResourceAllocation, ResourceCost, ResourceKind, ResourceStorage } from "./types.js";
 
-export const resourceKinds: ResourceKind[] = ["provisions", "silver", "gold", "stone", "cut_stone", "lumber", "hardwood"];
-export const costMaterials: CostMaterial[] = ["provisions", "currency", "stone", "lumber"];
-export const premiumResources: ResourceKind[] = ["gold", "cut_stone", "hardwood"];
+export const resourceKinds: ResourceKind[] = ["provisions", "silver", "hide", "lumber"];
+export const costMaterials: CostMaterial[] = ["provisions", "currency", "hide", "lumber"];
 
-const paymentSources: Record<CostMaterial, { standard: ResourceKind; premium?: ResourceKind }> = {
-  provisions: { standard: "provisions" },
-  currency: { standard: "silver", premium: "gold" },
-  stone: { standard: "stone", premium: "cut_stone" },
-  lumber: { standard: "lumber", premium: "hardwood" },
+const paymentSources: Record<CostMaterial, ResourceKind> = {
+  provisions: "provisions",
+  currency: "silver",
+  hide: "hide",
+  lumber: "lumber",
 };
 
 export const defaultEconomyConfig = (): EconomyConfig => ({
@@ -17,23 +16,41 @@ export const defaultEconomyConfig = (): EconomyConfig => ({
     patrol: { currency: 15 },
     builder: {},
   },
-  towerCost: { stone: 20, lumber: 10 },
+  towerCost: { hide: 20, lumber: 10 },
 });
+
+export function normalizeEconomyConfig(economy:EconomyConfig|undefined):EconomyConfig {
+  if (!economy) return defaultEconomyConfig();
+  const normalizeCost=(cost:ResourceCost):ResourceCost=>{
+    const legacy=cost as ResourceCost&{stone?:number};
+    return {
+      ...(cost.provisions!==undefined?{provisions:cost.provisions}:{}),
+      ...(cost.currency!==undefined?{currency:cost.currency}:{}),
+      ...(cost.hide!==undefined||legacy.stone!==undefined?{hide:(cost.hide??0)+(legacy.stone??0)}:{}),
+      ...(cost.lumber!==undefined?{lumber:cost.lumber}:{}),
+    };
+  };
+  return {
+    recruitmentCosts:Object.fromEntries(Object.entries(economy.recruitmentCosts).map(([type,cost])=>[type,normalizeCost(cost)])) as EconomyConfig["recruitmentCosts"],
+    towerCost:normalizeCost(economy.towerCost),
+  };
+}
 
 export const emptyResourceStorage = (): ResourceStorage => ({
   provisions: 0,
   silver: 0,
-  gold: 0,
-  stone: 0,
-  cut_stone: 0,
+  hide: 0,
   lumber: 0,
-  hardwood: 0,
 });
 
 export function normalizeResourceState(storage: ResourceStorage | undefined): ResourceStorage {
   const normalized = emptyResourceStorage();
   if (!storage) return normalized;
   for (const resource of resourceKinds) normalized[resource] = storage[resource] ?? 0;
+  const legacy=storage as ResourceStorage&{gold?:number;stone?:number;cut_stone?:number;hardwood?:number};
+  normalized.silver+=legacy.gold??0;
+  normalized.hide+=(legacy.stone??0)+(legacy.cut_stone??0);
+  normalized.lumber+=legacy.hardwood??0;
   return normalized;
 }
 
@@ -56,31 +73,28 @@ export function validateResourceCost(cost: ResourceCost, label: string): void {
   }
 }
 
-export function allocateResourceCost(storage: ResourceStorage, cost: ResourceCost, premiumOnly = false): ResourceAllocation {
+export function allocateResourceCost(storage: ResourceStorage, cost: ResourceCost): ResourceAllocation {
   const allocation: ResourceAllocation = {};
   for (const material of costMaterials) {
-    let remaining = cost[material] ?? 0;
-    if (!remaining) continue;
-    const sources = paymentSources[material];
-    const ordered = premiumOnly && sources.premium ? [sources.premium] : [sources.standard, ...(sources.premium ? [sources.premium] : [])];
-    for (const resource of ordered) {
-      const amount = Math.min(remaining, storage[resource]);
-      if (amount > 0) allocation[resource] = amount;
-      remaining -= amount;
-    }
-    if (remaining > 0) throw new Error(`Insufficient ${material} in storage`);
+    const quantity = cost[material] ?? 0;
+    if (!quantity) continue;
+    const resource=paymentSources[material];
+    if (storage[resource]<quantity) throw new Error(`Insufficient ${material} in storage`);
+    allocation[resource]=quantity;
   }
   return allocation;
 }
 
-export function allocationIsEntirelyPremium(allocation: ResourceAllocation): boolean {
-  const tiered = Object.entries(allocation).filter(([resource, quantity]) => resource !== "provisions" && (quantity ?? 0) > 0);
-  return tiered.length > 0 && tiered.every(([resource]) => premiumResources.includes(resource as ResourceKind));
-}
-
 export function spendResources(storage: ResourceStorage, allocation: ResourceAllocation): void {
+  const legacy=allocation as ResourceAllocation&{gold?:number;stone?:number;cut_stone?:number;hardwood?:number};
+  const normalized:ResourceAllocation={
+    provisions:allocation.provisions??0,
+    silver:(allocation.silver??0)+(legacy.gold??0),
+    hide:(allocation.hide??0)+(legacy.stone??0)+(legacy.cut_stone??0),
+    lumber:(allocation.lumber??0)+(legacy.hardwood??0),
+  };
   for (const resource of resourceKinds) {
-    const quantity = allocation[resource] ?? 0;
+    const quantity = normalized[resource] ?? 0;
     if (!Number.isSafeInteger(quantity) || quantity < 0 || storage[resource] < quantity) throw new Error(`Invalid ${resource} resource spend`);
     storage[resource] -= quantity;
   }

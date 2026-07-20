@@ -25,8 +25,8 @@ constexpr size_t tracked_card_count = 32;
 
 #if CONFIG_RECON_MINE_RESOURCE_PROVISIONS
 constexpr recon::MineResourceKind default_mine_resource_kind = recon::MineResourceKind::provisions;
-#elif CONFIG_RECON_MINE_RESOURCE_STONE
-constexpr recon::MineResourceKind default_mine_resource_kind = recon::MineResourceKind::stone;
+#elif CONFIG_RECON_MINE_RESOURCE_HIDE
+constexpr recon::MineResourceKind default_mine_resource_kind = recon::MineResourceKind::hide;
 #elif CONFIG_RECON_MINE_RESOURCE_LUMBER
 constexpr recon::MineResourceKind default_mine_resource_kind = recon::MineResourceKind::lumber;
 #else
@@ -89,21 +89,20 @@ struct ActiveCard {
 
 std::array<CardMiningRuntime, tracked_card_count> card_runtimes{};
 
-const char *resource_name(bool premium) {
+const char *resource_name() {
     switch (mine_resource_kind) {
         case recon::MineResourceKind::provisions: return "provisions";
-        case recon::MineResourceKind::silver: return premium ? "gold" : "silver";
-        case recon::MineResourceKind::stone: return premium ? "cut_stone" : "stone";
-        case recon::MineResourceKind::lumber: return premium ? "hardwood" : "lumber";
+        case recon::MineResourceKind::silver: return "silver";
+        case recon::MineResourceKind::hide: return "hide";
+        case recon::MineResourceKind::lumber: return "lumber";
     }
     return "unknown";
 }
 
 void show_card_contents(const ActiveCard &active) {
     const auto &resources = active.world.resources;
-    const std::array<uint8_t, 7> values = {
-        resources.provisions, resources.silver, resources.gold, resources.stone,
-        resources.cut_stone, resources.lumber, resources.hardwood,
+    const std::array<uint8_t, 4> values = {
+        resources.provisions, resources.silver, resources.hide, resources.lumber,
     };
     recon::status_display_set_mine_contents(mine_resource_kind, active.stats, values);
 }
@@ -111,10 +110,10 @@ void show_card_contents(const ActiveCard &active) {
 void log_card_contents(const ActiveCard &active) {
     const auto &r = active.world.resources;
     ESP_LOGI(tag,
-             "Card contents: player=%u core=%u world=%u stats=%u/%u/%u/%u resources=%u/%u/%u/%u/%u/%u/%u",
+             "Card contents: player=%u core=%u world=%u stats=%u/%u/%u/%u resources=%u/%u/%u/%u",
              active.card.player_numeric_id, active.card.revision, active.world.revision,
              active.stats[0], active.stats[1], active.stats[2], active.stats[3],
-             r.provisions, r.silver, r.gold, r.stone, r.cut_stone, r.lumber, r.hardwood);
+             r.provisions, r.silver, r.hide, r.lumber);
 }
 
 CardMiningRuntime &runtime_for(const std::string &uid,
@@ -149,8 +148,8 @@ bool read_active_card(recon::RfidReader &reader, ActiveCard &active, int64_t now
                       bool log_contents) {
     recon::GwenlianCardState card{};
     recon::WorldResourceState world{};
-    if (!recon::gwenlian_card_read(reader, card) ||
-        !recon::world_resources_read(reader, world)) return false;
+    if (!recon::gwenlian_card_read(reader, card, active.uid) ||
+        !recon::world_resources_read(reader, world, active.uid)) return false;
 
     active.card = card;
     active.world = world;
@@ -219,52 +218,42 @@ void enter_recovery(ActiveCard &active, int64_t now_us) {
              static_cast<unsigned long>(runtime.parameters.recovery_duration_ms));
 }
 
-struct ResourceCounters {
-    uint8_t *standard = nullptr;
-    uint8_t *premium = nullptr;
-};
-
-ResourceCounters resource_counters(recon::WorldResources &resources) {
+uint8_t *resource_counter(recon::WorldResources &resources) {
     switch (mine_resource_kind) {
         case recon::MineResourceKind::provisions:
-            return {.standard = &resources.provisions};
+            return &resources.provisions;
         case recon::MineResourceKind::silver:
-            return {.standard = &resources.silver, .premium = &resources.gold};
-        case recon::MineResourceKind::stone:
-            return {.standard = &resources.stone, .premium = &resources.cut_stone};
+            return &resources.silver;
+        case recon::MineResourceKind::hide:
+            return &resources.hide;
         case recon::MineResourceKind::lumber:
-            return {.standard = &resources.lumber, .premium = &resources.hardwood};
+            return &resources.lumber;
     }
-    return {};
+    return nullptr;
 }
 
 enum class AwardResult { committed, full, io_error };
 
 AwardResult award_resource(recon::RfidReader &reader, ActiveCard &active,
-                           int64_t now_us, bool request_premium) {
+                           int64_t now_us) {
     if (!read_active_card(reader, active, now_us, false)) return AwardResult::io_error;
 
     recon::WorldResources updated = active.world.resources;
-    ResourceCounters counters = resource_counters(updated);
-    uint8_t *selected = request_premium && counters.premium ? counters.premium : counters.standard;
-    bool actual_premium = selected == counters.premium && counters.premium;
-    if (!selected || *selected == UINT8_MAX) {
-        uint8_t *alternate = actual_premium ? counters.standard : counters.premium;
-        if (!alternate || *alternate == UINT8_MAX) return AwardResult::full;
-        selected = alternate;
-        actual_premium = selected == counters.premium;
-    }
+    uint8_t *selected = resource_counter(updated);
+    if (!selected || !recon::mining_has_capacity(
+            *selected, active.runtime->parameters.carry_capacity))
+        return AwardResult::full;
     ++*selected;
 
     recon::WorldResourceState committed{};
-    if (!recon::world_resources_commit(reader, active.world, updated, committed))
+    if (!recon::world_resources_commit(reader, active.world, updated, committed, active.uid))
         return AwardResult::io_error;
 
     active.world = committed;
     ++active.runtime->committed_yields;
     show_card_contents(active);
     ESP_LOGI(tag, "Mined 1 %s for %s (session total %lu)",
-             resource_name(actual_premium), active.uid.c_str(),
+             resource_name(), active.uid.c_str(),
              static_cast<unsigned long>(active.runtime->committed_yields));
     recon::sound_success();
     return AwardResult::committed;
@@ -396,7 +385,7 @@ extern "C" void app_main() {
                 update_session_remaining(runtime);
                 if (runtime.used_session_us >= session_duration_us) {
                     if (runtime.committed_yields == 0) {
-                        const AwardResult result = award_resource(reader, active, now_us, false);
+                        const AwardResult result = award_resource(reader, active, now_us);
                         if (result == AwardResult::io_error) {
                             active.readable = false;
                             active.next_refresh_us = now_us + card_refresh_us;
@@ -413,9 +402,7 @@ extern "C" void app_main() {
                 } else if (now_us >= active.next_tick_us) {
                     const bool success = recon::mining_roll(esp_random(), runtime.parameters.success_per_10000);
                     if (success) {
-                        const bool premium = mine_resource_kind != recon::MineResourceKind::provisions &&
-                            recon::mining_roll(esp_random(), runtime.parameters.premium_per_10000);
-                        const AwardResult result = award_resource(reader, active, now_us, premium);
+                        const AwardResult result = award_resource(reader, active, now_us);
                         if (result == AwardResult::io_error) {
                             active.readable = false;
                             active.next_refresh_us = now_us + card_refresh_us;

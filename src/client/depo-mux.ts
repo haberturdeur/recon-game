@@ -1,4 +1,4 @@
-import type { ResourceStorage, TeamConfig } from "../domain/types.js";
+import type { DepoNotification, ResourceStorage, ResourceWithdrawal, TeamConfig } from "../domain/types.js";
 
 interface SerialPortLike {
   readable:ReadableStream<Uint8Array>|null;
@@ -15,22 +15,20 @@ interface SerialApi {
 
 declare global { interface Navigator { serial?:SerialApi } }
 
-type MuxMessage={messageId:string;type:"status";depoId:string;teamId:string}|{
-  messageId:string;type:"deposit";depoId:string;teamId:string;requestId:string;cardUid:string;
-  playerNumericId:number;resources:Partial<ResourceStorage>;
-};
-type MuxResponse={messageId:string;depoId?:string;ok:boolean;sequence?:number;storage?:ResourceStorage;error?:string;team?:Pick<TeamConfig,"id"|"displayName"|"color">};
+type MuxMessage=({messageId:string;type:"status"|"withdrawn";depoId:string;teamId:string;revision:number;resources:ResourceStorage;withdrawalId?:string})
+  |{messageId:string;type:"noticeAck";depoId:string;teamId:string;notificationId:string};
+type MuxResponse={messageId:string;depoId?:string;ok:boolean;sequence?:number;storage?:ResourceStorage;withdrawals?:ResourceWithdrawal[];notifications?:DepoNotification[];error?:string;team?:Pick<TeamConfig,"id"|"displayName"|"color">};
 
 const app=document.querySelector<HTMLDivElement>("#app")!;
 app.innerHTML=`<header><h1>USB hub skladu</h1><span id="secure-status" class="status"></span></header>
 <main>
   <section class="card"><h2>Pripojeni</h2>
-    <p class="muted">Kazde DEPO pripojte pres USB a priradte mu tym. Tlacitko muzete pouzit opakovane; vsechny porty sdileji tento hub a jeden serverovy endpoint.</p>
+    <p class="muted">Kazde DEPO je hlavni fyzicka truhla jednoho tymu. Pripojte je pres USB a kazdemu priradte jiny tym. Server pouze posila pozadavky na vydej.</p>
     <div class="row"><button id="add-depo">Pripojit dalsi DEPO</button></div>
     <div id="mux-error" class="error"></div>
   </section>
   <section class="card"><h2>Pripojena DEPA</h2><div id="depo-devices" class="depo-device-grid"></div></section>
-  <section class="card"><h2>Stav naposledy aktivniho tymoveho skladu</h2><div id="mux-storage" class="metrics"></div></section>
+  <section class="card"><h2>Stav naposledy aktivni fyzicke truhly</h2><div id="mux-storage" class="metrics"></div></section>
   <section class="card"><h2>Provoz</h2><pre id="mux-log" class="mux-log"></pre></section>
 </main>`;
 
@@ -41,8 +39,7 @@ const logBox=document.querySelector<HTMLElement>("#mux-log")!;
 const secureStatus=document.querySelector<HTMLElement>("#secure-status")!;
 
 const resourceLabels:Record<keyof ResourceStorage,string>={
-  provisions:"Zasoby",silver:"Stribro",gold:"Zlato",stone:"Kamen",
-  cut_stone:"Opracovany kamen",lumber:"Rezivo",hardwood:"Tvrde drevo",
+  provisions:"Zasoby",silver:"Stribro",hide:"Kuze",lumber:"Rezivo",
 };
 const resourceOrder=Object.keys(resourceLabels) as Array<keyof ResourceStorage>;
 const devices:HubDevice[]=[];
@@ -60,6 +57,10 @@ function log(message:string):void {
 
 function escapeHtml(value:string):string {
   return value.replace(/[&<>"']/g,character=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"})[character]!);
+}
+
+function serialReportText(value:string):string {
+  return value.normalize("NFD").replace(/\p{M}/gu,"").replace(/[—–]/g,"-").replace(/[^\x20-\x7e\n]/g,"?");
 }
 
 function render():void {
@@ -86,6 +87,8 @@ class HubDevice {
   private buffer="";
   private closed=false;
   private writer:WritableStreamDefaultWriter<Uint8Array>|undefined;
+  private revision=0;
+  private resources:ResourceStorage={provisions:0,silver:0,hide:0,lumber:0};
 
   constructor(readonly port:SerialPortLike) {
     const info=port.getInfo();
@@ -119,31 +122,38 @@ class HubDevice {
     if(marker<0)return;
     const parts=raw.slice(marker+8).trim().split(/\s+/);
     const command=parts[0];
-    if(command==="HELLO"&&parts[1]) {
+    if(command==="HELLO"&&parts.length===7&&parts[1]) {
       this.depoId=parts[1];
+      const values=parts.slice(2).map(Number);
+      if(values.some(value=>!Number.isSafeInteger(value)||value<0))return;
+      this.revision=values[0]!;
+      this.resources=Object.fromEntries(resourceOrder.map((resource,index)=>[resource,values[index+1]!])) as ResourceStorage;
       this.teamId=localStorage.getItem(`recon-depo-team:${this.depoId}`)??undefined;
       this.status=this.teamId?"Nacitam tym":"Vyberte tym";
       this.lastActivity="Box se ohlasil";render();
       this.requestStatus();
       return;
     }
-    if(command==="DEPOSIT"&&parts.length===13) {
-      const [depoId,requestId,cardUid,player,...rawCounters]=parts.slice(1);
-      if(!depoId||!requestId||!cardUid||!player)return;
-      const counters=rawCounters.map(Number);
-      if(counters.length!==8||counters.some(value=>!Number.isInteger(value)))return;
-      // The first numeric field is the card world revision, followed by seven counters.
-      const values=counters.slice(1);
-      const resources:Partial<ResourceStorage>={};
-      resourceOrder.forEach((resource,index)=>{const amount=values[index]??0;if(amount>0)resources[resource]=amount;});
-      this.depoId=depoId;
-      if(!this.teamId){this.status="Vyberte tym";this.lastActivity="Kartu nelze odeslat bez tymu";void this.send(`ERROR ${requestId}`);render();return;}
-      this.status="Prenos";this.lastActivity=`Karta ${cardUid}`;render();
-      enqueue(this,{messageId:`${this.id}-${++messageSequence}`,type:"deposit",depoId,teamId:this.teamId,requestId,cardUid,playerNumericId:Number(player),resources});
+    if(command==="WITHDRAWN"&&parts.length===7&&parts[1]) {
+      const values=parts.slice(2).map(Number);
+      if(values.some(value=>!Number.isSafeInteger(value)||value<0)||!this.depoId||!this.teamId)return;
+      this.revision=values[0]!;
+      this.resources=Object.fromEntries(resourceOrder.map((resource,index)=>[resource,values[index+1]!])) as ResourceStorage;
+      this.status="Online";this.lastActivity=`Vydej potvrzen: ${parts[1]}`;render();
+      enqueue(this,{messageId:`${this.id}-${++messageSequence}`,type:"withdrawn",depoId:this.depoId,teamId:this.teamId,withdrawalId:parts[1],revision:this.revision,resources:this.resources});
       return;
     }
-    if(command==="COMMITTED"&&parts[1]) {
-      this.status="Online";this.lastActivity=`Karta vymazana: ${parts[1]}`;log(`${this.depoId??this.portLabel}: potvrzen zapis na kartu`);render();
+    if(command==="WITHDRAW_ERROR"&&parts[1]) {
+      this.status="Nedostatek v truhle";this.lastActivity=`Vydej odmitnut: ${parts[1]}`;
+      log(`${this.depoId??this.portLabel}: fyzicka truhla nema dost surovin pro ${parts[1]}`);render();
+      return;
+    }
+    if(command==="NOTICE_ACK"&&parts[1]&&this.depoId&&this.teamId) {
+      enqueue(this,{messageId:`${this.id}-${++messageSequence}`,type:"noticeAck",depoId:this.depoId,teamId:this.teamId,notificationId:parts[1]});
+      return;
+    }
+    if(command==="CARD"&&parts[1]) {
+      this.status="Online";this.lastActivity=parts.slice(1).join(" ");log(`${this.depoId??this.portLabel}: ${this.lastActivity}`);render();
     }
   }
 
@@ -165,7 +175,7 @@ class HubDevice {
 
   requestStatus():void {
     if(!this.depoId||!this.teamId)return;
-    enqueue(this,{messageId:`${this.id}-${++messageSequence}`,type:"status",depoId:this.depoId,teamId:this.teamId});
+    enqueue(this,{messageId:`${this.id}-${++messageSequence}`,type:"status",depoId:this.depoId,teamId:this.teamId,revision:this.revision,resources:this.resources});
   }
 
   applyTeam(team:Pick<TeamConfig,"id"|"displayName"|"color">):void {
@@ -185,7 +195,8 @@ let flushTimer:number|undefined;
 const inFlight=new Set<string>();
 
 function enqueue(device:HubDevice,message:MuxMessage):void {
-  const dedupe=message.type==="deposit"?`${message.depoId}:${message.requestId}`:message.messageId;
+  const dedupe=message.type==="withdrawn"?`${message.depoId}:${message.withdrawalId}`
+    :message.type==="noticeAck"?`${message.depoId}:${message.notificationId}`:message.messageId;
   if(inFlight.has(dedupe))return;
   inFlight.add(dedupe);pending.push({device,message});
   flushTimer??=window.setTimeout(()=>{flushTimer=undefined;void flush();},30);
@@ -202,25 +213,28 @@ async function flush():Promise<void> {
       const result=payload.responses.find(candidate=>candidate.messageId===item.message.messageId);
       if(!result?.ok) {
         item.device.status="Chyba serveru";item.device.lastActivity=result?.error??"Chybi odpoved";
-        if(item.message.type==="deposit")await item.device.send(`ERROR ${item.message.requestId}`);
         continue;
       }
       if(result.storage){latestStorage=result.storage;render();}
       if(!result.team)throw new Error("Server nevratil tymovou barvu");
       item.device.applyTeam(result.team);
       if(item.message.type==="status")await item.device.send(`READY ${item.message.depoId} ${result.sequence??0} ${result.team.id} ${result.team.color.replace(/^#/,"")}`);
-      else {
-        await item.device.send(`ACK ${item.message.requestId}`);
-        item.device.status="Potvrzeno";item.device.lastActivity=`Server prijal kartu ${item.message.cardUid}`;
-        log(`${item.message.depoId}: server prijal ${Object.entries(item.message.resources).map(([key,value])=>`${key}=${value}`).join(", ")}`);
+      for(const withdrawal of result.withdrawals??[]) {
+        const values=resourceOrder.map(resource=>withdrawal.resources[resource]??0);
+        await item.device.send(`WITHDRAW ${withdrawal.id} ${values.join(" ")}`);
+      }
+      for(const notification of result.notifications??[]) {
+        const title=encodeURIComponent(serialReportText(notification.titleCs));
+        const body=encodeURIComponent(serialReportText(notification.bodyCs));
+        await item.device.send(`NOTICE ${notification.id} ${title} ${body}`);
       }
     }
     errorBox.textContent="";render();
   } catch(error) {
     const message=(error as Error).message;errorBox.textContent=message;log(`MUX: ${message}`);
-    for(const item of batch)if(item.message.type==="deposit")await item.device.send(`ERROR ${item.message.requestId}`).catch(()=>{});
   } finally {
-    for(const item of batch)inFlight.delete(item.message.type==="deposit"?`${item.message.depoId}:${item.message.requestId}`:item.message.messageId);
+    for(const item of batch)inFlight.delete(item.message.type==="withdrawn"?`${item.message.depoId}:${item.message.withdrawalId}`
+      :item.message.type==="noticeAck"?`${item.message.depoId}:${item.message.notificationId}`:item.message.messageId);
   }
 }
 

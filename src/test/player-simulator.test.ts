@@ -11,7 +11,7 @@ test("player simulator compares deterministic policies on identical camp trials"
     map:syntheticMap,config:{...structuredClone(defaultConfig),banditCount:1},team,
     ticksPerSecond:1,trials:3,maxRealMinutes:30,resourceIncomeScenarios:[
       emptyResourceStorage(),
-      {provisions:20,silver:10,gold:2,stone:10,cut_stone:2,lumber:10,hardwood:2},
+      {provisions:20,silver:10,hide:10,lumber:10},
     ],seed:"balance-test",
   };
   const first=await simulatePlayers(options);

@@ -9,7 +9,7 @@ import { pointAlongEdge } from "../domain/graph.js";
 import { generateOrganicMap, type OrganicMapOptions } from "../domain/organic-map.js";
 import { simulatePlayers } from "../domain/player-simulator.js";
 import { resourceKinds } from "../domain/resources.js";
-import type { EconomyConfig, MatchState, Point, ResourceDeposit, ResourceCost, ResourceStorage, RoadMap, TeamConfig, TrajectorySegment, UnitType } from "../domain/types.js";
+import type { DepoNotification, EconomyConfig, MatchState, Point, Report, ResourceCost, ResourceStorage, RoadMap, TeamConfig, TrajectorySegment, UnitType } from "../domain/types.js";
 import { crossroadsPage, page } from "./page.js";
 import type { MatchRuntime } from "./runtime.js";
 import { LatestOnlyWriter } from "./latest-only-writer.js";
@@ -130,16 +130,29 @@ function resourceCost(value: unknown, label: string): ResourceCost {
   return numberRecord(value, label) as ResourceCost;
 }
 
-async function depositResources(runtime:MatchRuntime,data:Record<string,unknown>):Promise<void> {
-  const requestId=requiredString(data,"requestId");
-  const rawResources=data.resources;
-  if (!rawResources||typeof rawResources!=="object"||Array.isArray(rawResources)) throw new Error("Invalid resource deposit");
-  const resources=rawResources as ResourceDeposit;
-  const depoId=requiredString(data,"depoId");
-  const teamId=requiredString(data,"teamId");
-  await runtime.execute(async engine=>{await engine.idempotent(`depo:${depoId}:${requestId}`,async()=>engine.depositResources(
-    teamId,depoId,requiredString(data,"cardUid").replace(/[:-]/g,"").toUpperCase(),requiredNumber(data,"playerNumericId",1,255,true),resources,
-  ));});
+function resourceStorage(value:unknown):ResourceStorage {
+  if (!value||typeof value!=="object"||Array.isArray(value)) throw new Error("Invalid chest resources");
+  const values=value as Record<string,unknown>;
+  return Object.fromEntries(resourceKinds.map(resource=>[resource,requiredNumber(values,resource,0,Number.MAX_SAFE_INTEGER,true)])) as ResourceStorage;
+}
+
+function reportObservations(report:Report):Array<{kind:"bandit"|"camp";nodeId:string;direction:string}> {
+  const candidates=report.structured.kind==="immediate-observation"?[report.structured.observation]
+    :report.structured.kind==="mission-debrief"&&Array.isArray(report.structured.observations)?report.structured.observations:[];
+  return candidates.flatMap(candidate=>{
+    if (!candidate||typeof candidate!=="object"||Array.isArray(candidate)) return [];
+    const value=candidate as Record<string,unknown>;
+    return (value.kind==="bandit"||value.kind==="camp")&&typeof value.nodeId==="string"&&typeof value.direction==="string"
+      ? [{kind:value.kind,nodeId:value.nodeId,direction:value.direction}]:[];
+  });
+}
+
+export function depoNotifications(state:MatchState,teamId:string):DepoNotification[] {
+  return state.reports.filter(report=>report.teamId===teamId&&!state.depoNotificationIds.includes(report.id)).flatMap(report=>{
+    const observations=reportObservations(report);
+    if (!observations.length) return [];
+    return [{id:report.id,titleCs:report.titleCs,bodyCs:report.bodyCs}];
+  });
 }
 
 function organicOptions(data:Record<string,unknown>):OrganicMapOptions {
@@ -188,9 +201,13 @@ function czechError(error: unknown): string {
     "Unknown station":"Stanoviště nebylo nalezeno.",
     "TPS must be between 0.25 and 50":"TPS musí být mezi 0,25 a 50.",
     "Insufficient provisions in storage":"Ve skladu není dostatek zásob na cestu.",
-    "Insufficient currency in storage":"Ve skladu není dostatek stříbra nebo zlata.",
-    "Insufficient stone in storage":"Ve skladu není dostatek kamene.",
-    "Insufficient lumber in storage":"Ve skladu není dostatek řeziva nebo tvrdého dřeva.",
+    "Insufficient currency in storage":"Ve skladu není dostatek stříbra.",
+    "Insufficient hide in storage":"Ve skladu není dostatek kůží.",
+    "Insufficient lumber in storage":"Ve skladu není dostatek řeziva.",
+    "Team already has a different DEPO chest":"Tým už má přiřazenou jinou hlavní truhlu DEPO.",
+    "DEPO chest already belongs to a different team":"Tato truhla DEPO už patří jinému týmu.",
+    "Chest revision conflict":"Truhla ohlásila rozdílný obsah se stejnou revizí.",
+    "The DEPO chest is authoritative":"Stav skladu určuje fyzická truhla DEPO.",
   };
   return translations[message] ?? message;
 }
@@ -276,9 +293,7 @@ export function createReconServer(runtime: MatchRuntime, options: { newGameTeams
         json(response,200,{sequence:runtime.engine.lastSequence,...(teamId?{storage:runtime.engine.resourceStorageForTeam(teamId)}:{storageByTeam:runtime.engine.state.resourceStorageByTeam})}); return;
       }
       if (url.pathname === "/api/world/storage" && request.method === "POST") {
-        const data=await body(request);
-        await depositResources(runtime,data);
-        json(response,200,{ok:true,storage:runtime.engine.resourceStorageForTeam(requiredString(data,"teamId")),sequence:runtime.engine.lastSequence}); return;
+        throw new Error("The DEPO chest is authoritative");
       }
       if (url.pathname === "/api/world/depo-mux" && request.method === "POST") {
         const data=await body(request);
@@ -295,9 +310,16 @@ export function createReconServer(runtime: MatchRuntime, options: { newGameTeams
             const teamId=requiredString(message,"teamId");
             const team=runtime.engine.state.teams.find(candidate=>candidate.id===teamId);
             if (!team) throw new Error("Unknown team");
-            if (type==="deposit") await depositResources(runtime,message);
-            else if (type!=="status") throw new Error("Unknown mux message type");
-            responses.push({messageId,depoId,ok:true,sequence:runtime.engine.lastSequence,storage:runtime.engine.resourceStorageForTeam(teamId),team:{id:team.id,displayName:team.displayName,color:team.color}});
+            if (type==="status") await runtime.execute(engine=>engine.syncResourceChest(teamId,depoId,requiredNumber(message,"revision",0,Number.MAX_SAFE_INTEGER,true),resourceStorage(message.resources)));
+            else if (type==="withdrawn") await runtime.execute(engine=>engine.confirmResourceWithdrawal(teamId,depoId,requiredString(message,"withdrawalId"),requiredNumber(message,"revision",0,Number.MAX_SAFE_INTEGER,true),resourceStorage(message.resources)));
+            else if (type==="noticeAck") await runtime.execute(engine=>engine.acknowledgeDepoNotification(teamId,depoId,requiredString(message,"notificationId")));
+            else throw new Error("Unknown mux message type");
+            responses.push({
+              messageId,depoId,ok:true,sequence:runtime.engine.lastSequence,
+              storage:runtime.engine.resourceStorageForTeam(teamId),team:{id:team.id,displayName:team.displayName,color:team.color},
+              withdrawals:runtime.engine.state.resourceWithdrawals.filter(candidate=>candidate.teamId===teamId).slice(0,1),
+              notifications:depoNotifications(runtime.engine.state,teamId).slice(0,1),
+            });
           } catch (caught) {
             responses.push({messageId,ok:false,error:czechError(caught)});
           }
@@ -329,13 +351,7 @@ export function createReconServer(runtime: MatchRuntime, options: { newGameTeams
         json(response,200,{result}); return;
       }
       if (url.pathname==="/api/admin/storage"&&request.method==="POST") {
-        const data=await body(request); const teamId=requiredString(data,"teamId"); const requestId=requiredString(data,"requestId");
-        const raw=data.resources;
-        if (!raw||typeof raw!=="object"||Array.isArray(raw)) throw new Error("Invalid resource storage");
-        const values=raw as Record<string,unknown>;
-        const resources=Object.fromEntries(resourceKinds.map(resource=>[resource,requiredNumber(values,resource,0,Number.MAX_SAFE_INTEGER,true)])) as ResourceStorage;
-        await runtime.execute(async engine=>{await engine.idempotent(requestId,async()=>engine.setTeamResourceStorage(teamId,resources));});
-        json(response,200,{ok:true,teamId,storage:runtime.engine.resourceStorageForTeam(teamId)}); return;
+        throw new Error("The DEPO chest is authoritative");
       }
       if (url.pathname === "/api/admin/action" && request.method === "POST") {
         const data = await body(request); const requestId = requiredString(data, "requestId");

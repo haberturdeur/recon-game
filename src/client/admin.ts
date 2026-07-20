@@ -3,8 +3,8 @@ import { createRequestId } from "./request-id.js";
 import { baseRoundTripKm, defaultMovementSpeedsForMap, defaultRoundTripRealMinutes } from "../domain/map-config.js";
 import type { Mission, Point, ResourceStorage, RoadMap, SourceType, Station } from "../domain/types.js";
 
-const resourceKinds:Array<keyof ResourceStorage>=["provisions","silver","gold","stone","cut_stone","lumber","hardwood"];
-const resourceLabels:Record<keyof ResourceStorage,string>={provisions:"Zásoby",silver:"Stříbro",gold:"Zlato",stone:"Kámen",cut_stone:"Opracovaný kámen",lumber:"Řezivo",hardwood:"Tvrdé dřevo"};
+const resourceKinds:Array<keyof ResourceStorage>=["provisions","silver","hide","lumber"];
+const resourceLabels:Record<keyof ResourceStorage,string>={provisions:"Zásoby",silver:"Stříbro",hide:"Kůže",lumber:"Řezivo"};
 
 const app = document.querySelector<HTMLDivElement>("#app")!;
 let last: AdminPayload | undefined;
@@ -41,7 +41,7 @@ app.innerHTML = `<div class="admin-shell">
   <label>Rychlost simulace<select id="tps">${[0.25,0.5,1,2,5,10,20,50].map(value=>`<option value="${value}">${value} TPS</option>`).join("")}</select></label>
 </div></div></details>
 <details class="admin-panel" id="economy-controls" open><summary>Sklad a hospodářství</summary><div class="admin-panel-content">
-  <h3>Sklady týmů</h3><p class="muted compact">Zadejte přesný nový stav skladu a uložte jej pro vybraný tým.</p>
+  <h3>Sklady týmů</h3><p class="muted compact">Stav hlásí fyzické DEPO. Server pouze rezervuje a požaduje výdej surovin při rozkazu.</p>
   <div id="team-resource-storage" class="depo-device-grid"></div>
   <div class="actions"><a class="button-link" href="/depo-mux" target="_blank" rel="noopener">Otevřít USB hub skladů</a></div>
   <h3>Ceny náboru</h3><div class="speed-control-grid">
@@ -50,7 +50,7 @@ app.innerHTML = `<div class="admin-shell">
     <label>Stavební četa<input data-economy="builder-currency" type="number" min="0" step="1"></label>
   </div>
   <h3>Cena hlásky</h3><div class="speed-control-grid">
-    <label>Kámen<input data-economy="tower-stone" type="number" min="0" step="1"></label>
+    <label>Kůže<input data-economy="tower-hide" type="number" min="0" step="1"></label>
     <label>Řezivo<input data-economy="tower-lumber" type="number" min="0" step="1"></label>
   </div>
   <h3>Zásoby na kilometr</h3><div class="speed-control-grid">
@@ -120,13 +120,10 @@ app.innerHTML = `<div class="admin-shell">
     <label>Nejdelší hra<input id="simulation-duration" type="number" min="10" max="240" step="10" value="120"> reálných minut</label>
     <label>Zásoby / min<input data-simulation-resource="provisions" value="5, 15, 40" inputmode="numeric"></label>
     <label>Stříbro / min<input data-simulation-resource="silver" value="2, 5, 15" inputmode="numeric"></label>
-    <label>Zlato / min<input data-simulation-resource="gold" value="0, 0, 1" inputmode="numeric"></label>
-    <label>Kámen / min<input data-simulation-resource="stone" value="1, 3, 8" inputmode="numeric"></label>
-    <label>Opracovaný kámen / min<input data-simulation-resource="cut_stone" value="0, 0, 1" inputmode="numeric"></label>
+    <label>Kůže / min<input data-simulation-resource="hide" value="1, 3, 8" inputmode="numeric"></label>
     <label>Řezivo / min<input data-simulation-resource="lumber" value="1, 2, 6" inputmode="numeric"></label>
-    <label>Tvrdé dřevo / min<input data-simulation-resource="hardwood" value="0, 0, 1" inputmode="numeric"></label>
   </div>
-  <p class="muted compact">Tým začíná s prázdným skladem a získává všech sedm zdrojů uvedenou rychlostí. Hodnoty v každém řádku oddělte čárkou; sloupce se spojí do scénářů a všechny řádky proto musí mít stejný počet hodnot. Výpravy, stavby i nábor platí skutečné ceny hry. Navíc se vždy spustí kontrola s neomezenými zdroji; každých 10 reálných minut se strategie může pokusit najmout další jednotku.</p>
+  <p class="muted compact">Tým začíná s prázdným skladem a získává všechny čtyři zdroje uvedenou rychlostí. Hodnoty v každém řádku oddělte čárkou; sloupce se spojí do scénářů a všechny řádky proto musí mít stejný počet hodnot. Výpravy, stavby i nábor platí skutečné ceny hry. Navíc se vždy spustí kontrola s neomezenými zdroji; každých 10 reálných minut se strategie může pokusit najmout další jednotku.</p>
   <div class="actions"><button id="run-simulation" disabled>Spustit simulaci</button><span id="simulation-status" class="muted"></span></div>
   <div id="simulation-results"></div>
 </div></details>
@@ -191,7 +188,7 @@ async function saveEconomy() {
     const data={
       requestId:createRequestId(),
       recruitmentCosts:{scout:{currency:economyValue("scout-currency")},patrol:{currency:economyValue("patrol-currency")},builder:{currency:economyValue("builder-currency")}},
-      towerCost:{stone:economyValue("tower-stone"),lumber:economyValue("tower-lumber")},
+      towerCost:{hide:economyValue("tower-hide"),lumber:economyValue("tower-lumber")},
       scoutTravelProvisionsPerKm:{basic:economyValue("scout-basic-travel"),advanced:economyValue("scout-advanced-travel")},
       patrolTravelProvisionsPerKm:{basic:economyValue("patrol-basic-travel"),advanced:economyValue("patrol-advanced-travel")},
       builderTravelProvisionsPerKm:economyValue("builder-travel"),
@@ -207,37 +204,16 @@ function renderTeamResourceStorage(state:AdminLiveState):void {
   const signature=state.teams.map(team=>team.id).join("|");
   if (signature!==storageRosterSignature) {
     storageRosterSignature=signature;
-    container.innerHTML=state.teams.map(team=>`<article class="card" data-team-storage="${team.id}" style="border-left:8px solid ${team.color}"><h4>${team.displayName}</h4><div class="speed-control-grid">${resourceKinds.map(resource=>`<label>${resourceLabels[resource]}<input data-storage-resource="${resource}" type="number" min="0" step="1"></label>`).join("")}</div><div class="actions"><button data-save-team-storage="${team.id}">Uložit sklad</button><span class="muted" data-storage-status></span></div></article>`).join("");
+    container.innerHTML=state.teams.map(team=>`<article class="card" data-team-storage="${team.id}" style="border-left:8px solid ${team.color}"><h4>${team.displayName}</h4><div class="metrics">${resourceKinds.map(resource=>`<div><small>${resourceLabels[resource]}</small><strong data-storage-resource="${resource}">0</strong></div>`).join("")}</div></article>`).join("");
   }
   for (const team of state.teams) {
     const card=container.querySelector<HTMLElement>(`[data-team-storage="${team.id}"]`)!;
     const storage=state.resourceStorageByTeam[team.id];
     if (!storage) continue;
     for (const resource of resourceKinds) {
-      const input=card.querySelector<HTMLInputElement>(`[data-storage-resource="${resource}"]`)!;
-      if (document.activeElement!==input&&input.dataset.dirty!=="true") input.value=String(storage[resource]);
+      card.querySelector<HTMLElement>(`[data-storage-resource="${resource}"]`)!.textContent=String(storage[resource]);
     }
   }
-}
-
-async function saveTeamResourceStorage(teamId:string):Promise<void> {
-  const card=document.querySelector<HTMLElement>(`[data-team-storage="${teamId}"]`)!;
-  const button=card.querySelector<HTMLButtonElement>("[data-save-team-storage]")!;
-  const status=card.querySelector<HTMLElement>("[data-storage-status]")!;
-  try {
-    button.disabled=true; status.textContent="Ukládám…"; showError("");
-    const resources=Object.fromEntries(resourceKinds.map(resource=>{
-      const input=card.querySelector<HTMLInputElement>(`[data-storage-resource="${resource}"]`)!;
-      const value=Number(input.value);
-      if (!Number.isSafeInteger(value)||value<0) throw new Error(`${resourceLabels[resource]} musí být nezáporné celé číslo.`);
-      return [resource,value];
-    })) as ResourceStorage;
-    await api("/api/admin/storage",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({requestId:createRequestId(),teamId,resources})});
-    card.querySelectorAll<HTMLInputElement>("[data-storage-resource]").forEach(input=>delete input.dataset.dirty);
-    status.textContent="Sklad uložen.";
-    await refresh();
-  } catch (caught) { status.textContent=""; showError((caught as Error).message); }
-  finally { button.disabled=false; }
 }
 
 type GenerationSettings={seed:string;widthKm:number;heightKm:number;gridSize:number;poiCount:number;centerDensityBias:number;thirdConnectionRatio:number;loopRatio:number;lakeCount:number;mountainCount:number;forestCount:number;roadReuse:number;forestCost:number};
@@ -319,7 +295,7 @@ function renderSimulationResults(payload:SimulationPayload) {
     coverage:"Nezná tábor. Z cenově dostupných akcí volí nejlepší poměr nově garantovaně prohledaných míst k očekávané době mise.",
     intelligence:"Nezná tábor. Respektuje negativní výsledky průzkumu a z doručených hlášení o banditech odhaduje pravděpodobný směr a vzdálenost jejich ležení. Používá pouze přibližný čtverec mapy a směr uvedený v hlášení.",
   };
-  const resourceLabels:Record<keyof ResourceStorage,string>={provisions:"zásoby",silver:"stříbro",gold:"zlato",stone:"kámen",cut_stone:"opr. kámen",lumber:"řezivo",hardwood:"tvrdé dřevo"};
+  const resourceLabels:Record<keyof ResourceStorage,string>={provisions:"zásoby",silver:"stříbro",hide:"kůže",lumber:"řezivo"};
   const formatResources=(resources:ResourceStorage|null,suffix="")=>resources===null?"∞":resourceKinds.map(kind=>`${resourceLabels[kind]} ${resources[kind].toFixed(1)}${suffix}`).join(" · ");
   const scenarios:Array<number|null>=[...payload.result.resourceIncomeScenarios.keys(),null];
   const scenarioLabel=(index:number|null)=>index===null?"Neomezeně":`S${index+1}`;
@@ -612,7 +588,7 @@ function patch(payload: AdminPayload) {
       "scout-currency":state.config.economy.recruitmentCosts.scout.currency??0,
       "patrol-currency":state.config.economy.recruitmentCosts.patrol.currency??0,
       "builder-currency":state.config.economy.recruitmentCosts.builder.currency??0,
-      "tower-stone":state.config.economy.towerCost.stone??0,
+      "tower-hide":state.config.economy.towerCost.hide??0,
       "tower-lumber":state.config.economy.towerCost.lumber??0,
       "scout-basic-travel":state.config.scoutTiers.basic?.travelCostPerKm??0,
       "scout-advanced-travel":state.config.scoutTiers.advanced?.travelCostPerKm??0,
@@ -675,8 +651,6 @@ document.querySelectorAll<HTMLButtonElement>("[data-action]").forEach(button => 
 document.querySelector<HTMLButtonElement>("#print-map")!.addEventListener("click",printActiveMap);
 document.querySelector<HTMLSelectElement>("#tps")!.addEventListener("change", event => void setTps(Number((event.currentTarget as HTMLSelectElement).value)));
 document.querySelector<HTMLButtonElement>("#save-economy")!.addEventListener("click",()=>void saveEconomy());
-document.querySelector<HTMLDivElement>("#team-resource-storage")!.addEventListener("input",event=>{const input=(event.target as HTMLElement).closest<HTMLInputElement>("[data-storage-resource]");if(input)input.dataset.dirty="true";});
-document.querySelector<HTMLDivElement>("#team-resource-storage")!.addEventListener("click",event=>{const button=(event.target as HTMLElement).closest<HTMLButtonElement>("[data-save-team-storage]");if(button)void saveTeamResourceStorage(button.dataset.saveTeamStorage!);});
 document.querySelectorAll<HTMLInputElement>("[data-map-option]").forEach(input=>input.addEventListener("input",()=>{updateRangeLabels();markGenerationSettingsChanged();}));
 document.querySelector<HTMLInputElement>("#bandit-count")!.addEventListener("input",event=>{document.querySelector<HTMLOutputElement>("#bandit-count-output")!.value=(event.currentTarget as HTMLInputElement).value;});
 document.querySelector<HTMLInputElement>("#generator-seed")!.addEventListener("input",markGenerationSettingsChanged);

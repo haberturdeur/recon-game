@@ -168,7 +168,7 @@ async function order(payload: Record<string, unknown>) {
 }
 
 function formatCost(cost:ResourceCost):string {
-  const labels={provisions:"zásob",currency:"mincí",stone:"kamene",lumber:"řeziva"};
+  const labels={provisions:"zásob",currency:"mincí",hide:"kůží",lumber:"řeziva"};
   return Object.entries(cost).filter(([,quantity])=>quantity).map(([material,quantity])=>`${quantity} ${labels[material as keyof typeof labels]}`).join(", ")||"bez nákladů";
 }
 
@@ -196,7 +196,7 @@ function patch(payload: TeamPayload) {
   document.querySelector("#story-time")!.textContent = storyTime(state.simMinute);
   document.querySelector("#selected-node")!.textContent = selectedNode || "nic";
   document.querySelector("#patrol-waypoints")!.textContent = patrolWaypoints.join(" → ") || "žádné";
-  const resourceLabels={provisions:"Zásoby",silver:"Stříbro",gold:"Zlato",stone:"Kámen",cut_stone:"Opracovaný kámen",lumber:"Řezivo",hardwood:"Tvrdé dřevo"};
+  const resourceLabels={provisions:"Zásoby",silver:"Stříbro",hide:"Kůže",lumber:"Řezivo"};
   document.querySelector("#resource-storage")!.innerHTML=Object.entries(state.resourceStorage).map(([resource,quantity])=>`<div><small>${resourceLabels[resource as keyof typeof resourceLabels]}</small><strong>${quantity}</strong></div>`).join("");
 
   const activeRoutes = teamMissionRoutes(state);

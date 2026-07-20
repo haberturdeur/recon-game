@@ -4,12 +4,12 @@ import { compactBanditJourney } from "./bandit-journey.js";
 import { edgeDistance, pointAlongEdge, pointAtNode, routeThrough, shortestDistances, shortestRoute, straightLineKm, type Route } from "./graph.js";
 import { immediateObservationReport, mobileDebrief } from "./reports.js";
 import {
-  addResourceCosts, allocateResourceCost, allocationIsEntirelyPremium, defaultEconomyConfig,
-  emptyResourceStorage, normalizeTeamResourceStorage, resourceKinds, validateResourceCost,
+  addResourceCosts, allocateResourceCost,
+  emptyResourceStorage, normalizeEconomyConfig, normalizeResourceState, normalizeTeamResourceStorage, resourceKinds, validateResourceCost,
 } from "./resources.js";
 import type {
   Bait, BanditJourney, BufferedObservation, Discovery, DomainEvent, DomainEventType,
-  EconomyConfig, MatchState, Mission, Point, ResourceCost, ResourceDeposit, ResourceStorage, SourceType, Station,
+  EconomyConfig, MatchState, Mission, Point, ResourceAllocation, ResourceCost, ResourceStorage, ResourceWithdrawal, SourceType, Station,
   TeamView, TrajectorySegment, Unit, UnitType,
 } from "./types.js";
 
@@ -47,6 +47,7 @@ function initialMatchState(input:CreateMatchInput):MatchState {
     map: structuredClone(input.map), config: structuredClone(input.config), teams: structuredClone(input.teams), campNodeId: input.campNodeId,
     resourceStorage:emptyResourceStorage(),
     resourceStorageByTeam:normalizeTeamResourceStorage(input.teams.map(team=>team.id),undefined,undefined),
+    resourceChestByTeam:{},resourceWithdrawals:[],depoNotificationIds:[],
     stations,baits:[],units,missions:[],bandits:[],reports:[],discoveries:[],detectionKeys:[],campEncounterKeys:[],processedIdempotencyKeys:[],nextId:1,
   };
 }
@@ -70,9 +71,12 @@ export class MatchEngine {
 
   static recover(state: MatchState, sink: EventSink, sequence: number): MatchEngine {
     state.baits??=[];
-    state.resourceStorage??=emptyResourceStorage();
+    state.resourceStorage=normalizeResourceState(state.resourceStorage??emptyResourceStorage());
     state.resourceStorageByTeam=normalizeTeamResourceStorage(state.teams.map(team=>team.id),state.resourceStorageByTeam,state.resourceStorage);
-    state.config.economy??=defaultEconomyConfig();
+    state.resourceChestByTeam??={};
+    state.resourceWithdrawals??=[];
+    state.depoNotificationIds??=[];
+    state.config.economy=normalizeEconomyConfig(state.config.economy);
     state.config.banditInitialActiveFraction??=.5;
     if (state.bandits.some(journey=>!("teamId" in journey))) {
       state.bandits=state.bandits.flatMap(journey=>state.teams.map(team=>({...journey,teamId:team.id})));
@@ -118,23 +122,59 @@ export class MatchEngine {
     return this.state.resourceStorageByTeam[teamId]!;
   }
 
-  async depositResources(teamId:string,depoId: string, cardUid: string, playerNumericId: number, resources: ResourceDeposit): Promise<void> {
-    this.team(teamId);
-    if (!/^[a-z][a-z0-9_]{0,63}$/.test(depoId)) throw new Error("Invalid depo ID");
-    if (!/^[0-9A-F]{8,20}$/.test(cardUid)) throw new Error("Invalid card UID");
-    if (!Number.isInteger(playerNumericId) || playerNumericId < 1 || playerNumericId > 255) throw new Error("Invalid player numeric ID");
-    const entries = Object.entries(resources);
-    if (entries.length < 1 || entries.length > resourceKinds.length) throw new Error("Deposit must contain 1-7 resource counters");
-    for (const [resource, quantity] of entries) {
-      if (!resourceKinds.includes(resource as typeof resourceKinds[number]) || !Number.isInteger(quantity) || quantity! < 1 || quantity! > 255) throw new Error("Invalid resource deposit");
-    }
-    await this.commit("resources.deposited", { teamId,depoId, cardUid, playerNumericId, resources: structuredClone(resources) });
-  }
-
   async setTeamResourceStorage(teamId:string,resources:ResourceStorage):Promise<void> {
     this.team(teamId);
     for (const resource of resourceKinds) if (!Number.isSafeInteger(resources[resource])||resources[resource]<0) throw new Error("Invalid resource storage");
     await this.commit("resources.adjusted",{teamId,resources:structuredClone(resources)});
+  }
+
+  async syncResourceChest(teamId:string,depoId:string,revision:number,resources:ResourceStorage):Promise<void> {
+    this.team(teamId);
+    if (!/^[a-z][a-z0-9_]{0,63}$/.test(depoId)) throw new Error("Invalid depo ID");
+    if (!Number.isSafeInteger(revision)||revision<0) throw new Error("Invalid chest revision");
+    for (const resource of resourceKinds) if (!Number.isSafeInteger(resources[resource])||resources[resource]<0) throw new Error("Invalid chest resources");
+    const assigned=this.state.resourceChestByTeam[teamId];
+    if (assigned&&assigned.depoId!==depoId) throw new Error("Team already has a different DEPO chest");
+    if (Object.entries(this.state.resourceChestByTeam).some(([otherTeamId,chest])=>otherTeamId!==teamId&&chest.depoId===depoId)) throw new Error("DEPO chest already belongs to a different team");
+    if (assigned&&revision<assigned.revision) throw new Error("Stale chest revision");
+    if (assigned&&revision===assigned.revision) {
+      if (resourceKinds.every(resource=>assigned.resources[resource]===resources[resource])) return;
+      throw new Error("Chest revision conflict");
+    }
+    const pending=this.state.resourceWithdrawals.find(candidate=>candidate.teamId===teamId);
+    if (assigned&&pending&&revision===assigned.revision+1&&resourceKinds.every(resource=>
+      assigned.resources[resource]>=(pending.resources[resource]??0)&&
+      resources[resource]===assigned.resources[resource]-(pending.resources[resource]??0))) {
+      await this.commit("resources.withdrawalConfirmed",{
+        teamId,depoId,withdrawalId:pending.id,revision,resources:structuredClone(resources),
+      });
+      return;
+    }
+    await this.commit("resources.chestSynced",{teamId,depoId,revision,resources:structuredClone(resources)});
+  }
+
+  async confirmResourceWithdrawal(teamId:string,depoId:string,withdrawalId:string,revision:number,resources:ResourceStorage):Promise<void> {
+    const withdrawal=this.state.resourceWithdrawals.find(candidate=>candidate.id===withdrawalId&&candidate.teamId===teamId);
+    const assigned=this.state.resourceChestByTeam[teamId];
+    if (!assigned||assigned.depoId!==depoId) throw new Error("Unknown DEPO chest");
+    if (!withdrawal) return;
+    if (!Number.isSafeInteger(revision)||revision!==assigned.revision+1) throw new Error("Invalid withdrawal revision");
+    for (const resource of resourceKinds) if (!Number.isSafeInteger(resources[resource])||resources[resource]<0) throw new Error("Invalid chest resources");
+    for (const resource of resourceKinds) {
+      const amount=withdrawal.resources[resource]??0;
+      if (assigned.resources[resource]<amount||resources[resource]!==assigned.resources[resource]-amount)
+        throw new Error("Withdrawal balance does not match the requested deduction");
+    }
+    await this.commit("resources.withdrawalConfirmed",{teamId,depoId,withdrawalId,revision,resources:structuredClone(resources)});
+  }
+
+  async acknowledgeDepoNotification(teamId:string,depoId:string,notificationId:string):Promise<void> {
+    this.team(teamId);
+    const assigned=this.state.resourceChestByTeam[teamId];
+    if (!assigned||assigned.depoId!==depoId) throw new Error("Unknown DEPO chest");
+    const report=this.state.reports.find(candidate=>candidate.id===notificationId&&candidate.teamId===teamId);
+    if (!report||this.state.depoNotificationIds.includes(notificationId)) return;
+    await this.commit("report.depoNotified",{teamId,notificationId});
   }
 
   async idempotent<T>(key: string, operation: () => Promise<T>): Promise<T | undefined> {
@@ -328,15 +368,14 @@ export class MatchEngine {
     this.team(teamId);
     if (type === "patrol" && !this.state.config.patrolTiers[tierId]) throw new Error("Unknown patrol tier");
     if (type === "scout" && !this.state.config.scoutTiers[tierId]) throw new Error("Unknown scout tier");
-    const requestedAdvanced = tierId === "advanced";
-    const resourceSpend = allocateResourceCost(this.resourceStorageForTeam(teamId), this.state.config.economy.recruitmentCosts[type], requestedAdvanced && type !== "builder");
+    const resourceSpend = allocateResourceCost(this.resourceStorageForTeam(teamId), this.state.config.economy.recruitmentCosts[type]);
     if (type === "builder") tierId = "standard";
-    else tierId = allocationIsEntirelyPremium(resourceSpend) ? "advanced" : "basic";
     const unit: Unit = {
       id: this.newId(type), teamId, type, tierId, status: "recruiting", stationId: `base-${teamId}`,
       availableAtMinute: this.state.simMinute + this.state.config.recruitmentMinutes[type],
     };
-    await this.commit("unit.recruitmentStarted", { unit, resourceSpend });
+    const withdrawal=this.resourceWithdrawal(unit.id,teamId,resourceSpend);
+    await this.commit("unit.recruitmentStarted", { unit, resourceSpend, ...(withdrawal?{withdrawal}:{}) });
     return unit;
   }
 
@@ -423,8 +462,14 @@ export class MatchEngine {
     if (input.outpostId) mission.outpostId = input.outpostId;
     if (input.baitId) mission.baitId=input.baitId;
     if (input.destinationStationId) mission.destinationStationId = input.destinationStationId;
-    await this.commit("mission.dispatched", { mission, resourceSpend });
+    const withdrawal=this.resourceWithdrawal(mission.id,input.teamId,resourceSpend);
+    await this.commit("mission.dispatched", { mission, resourceSpend, ...(withdrawal?{withdrawal}:{}) });
     return mission;
+  }
+
+  private resourceWithdrawal(sourceId:string,teamId:string,resources:ResourceAllocation):ResourceWithdrawal|undefined {
+    if (!Object.values(resources).some(quantity=>(quantity??0)>0)) return undefined;
+    return {id:this.newId("withdrawal"),teamId,resources:structuredClone(resources),sourceId};
   }
 
   private travelSegments(nodeIds: string[], startMinute: number, speedKmPerHour: number): TrajectorySegment[] {

@@ -9,46 +9,54 @@
 #include <esp_timer.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
+#include <nvs.h>
+#include <nvs_flash.h>
 
+#include <algorithm>
 #include <array>
+#include <cstdarg>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <limits>
 #include <string>
 
 namespace {
 constexpr const char *tag = "recon_depo";
-constexpr int64_t hello_interval_us = 5'000'000;
-constexpr int64_t host_timeout_us = 15'000'000;
-constexpr int64_t retry_interval_us = 3'000'000;
-constexpr int64_t commit_retry_us = 2'000'000;
+constexpr const char *nvs_namespace = "recon_chest";
+constexpr int64_t hello_interval_us = 2'000'000;
 
-struct PendingDeposit {
-    bool active = false;
-    bool acknowledged = false;
-    std::string request_id;
-    std::string card_uid;
-    uint8_t player_numeric_id = 0;
-    recon::WorldResourceState source{};
-    recon::WorldResources deposited{};
-    int64_t next_action_us = 0;
+struct ChestState {
+    uint32_t revision = 0;
+    std::array<uint32_t, 4> resources{};
+    std::array<std::string, 8> server_withdrawals{};
+    uint8_t server_withdrawal_cursor = 0;
+    std::string pending_card_signature;
+    std::string pending_card_after_signature;
+    uint8_t pending_card_operation = 0;  // 1 deposit, 2 withdrawal
+    std::array<uint8_t, 4> pending_card_transfer{};
 };
 
 struct SerialInput {
-    std::array<char, 384> line{};
+    std::array<char, 4096> line{};
     size_t size = 0;
 };
 
 std::string depo_id;
-PendingDeposit pending{};
+ChestState chest{};
 SerialInput serial_input{};
-bool host_online = false;
-int64_t last_host_message_us = 0;
+nvs_handle_t chest_handle = 0;
 int64_t next_hello_us = 0;
+std::string active_notification_id;
+std::string last_notification_id;
+int64_t notification_end_us = 0;
 
-std::array<uint8_t, 7> resource_values(const recon::WorldResources &resources) {
-    return {resources.provisions, resources.silver, resources.gold, resources.stone,
-            resources.cut_stone, resources.lumber, resources.hardwood};
+std::array<uint8_t, 4> resource_values(const recon::WorldResources &resources) {
+    return {resources.provisions, resources.silver, resources.hide, resources.lumber};
+}
+
+recon::WorldResources world_resources(const std::array<uint8_t, 4> &values) {
+    return {.provisions = values[0], .silver = values[1], .hide = values[2], .lumber = values[3]};
 }
 
 bool resources_empty(const recon::WorldResources &resources) {
@@ -56,28 +64,10 @@ bool resources_empty(const recon::WorldResources &resources) {
     return true;
 }
 
-unsigned resource_total(const recon::WorldResources &resources) {
+unsigned resource_total(const std::array<uint8_t, 4> &resources) {
     unsigned total = 0;
-    for (uint8_t value : resource_values(resources)) total += value;
+    for (uint8_t value : resources) total += value;
     return total;
-}
-
-std::string make_depo_id() {
-    uint8_t mac[6]{};
-    ESP_ERROR_CHECK(esp_read_mac(mac, ESP_MAC_WIFI_STA));
-    char value[32];
-    snprintf(value, sizeof(value), "depo_%02x%02x%02x%02x%02x%02x",
-             mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
-    return value;
-}
-
-std::string make_request_id(const std::string &uid, const recon::WorldResourceState &world) {
-    const auto values = resource_values(world.resources);
-    char value[96];
-    snprintf(value, sizeof(value), "%s_r%02X_%02X%02X%02X%02X%02X%02X%02X",
-             uid.c_str(), world.revision, values[0], values[1], values[2], values[3],
-             values[4], values[5], values[6]);
-    return value;
 }
 
 void protocol_send(const char *format, ...) {
@@ -90,73 +80,204 @@ void protocol_send(const char *format, ...) {
     std::fflush(stdout);
 }
 
-void send_hello() {
-    protocol_send("HELLO %s", depo_id.c_str());
+std::string nvs_string(const char *key) {
+    size_t size = 0;
+    if (nvs_get_str(chest_handle, key, nullptr, &size) != ESP_OK || size < 1) return {};
+    std::string value(size, '\0');
+    if (nvs_get_str(chest_handle, key, value.data(), &size) != ESP_OK) return {};
+    value.resize(size - 1);
+    return value;
 }
 
-void send_pending() {
-    const auto values = resource_values(pending.deposited);
-    protocol_send("DEPOSIT %s %s %s %u %u %u %u %u %u %u %u %u",
-                  depo_id.c_str(), pending.request_id.c_str(), pending.card_uid.c_str(),
-                  static_cast<unsigned>(pending.player_numeric_id),
-                  static_cast<unsigned>(pending.source.revision),
-                  static_cast<unsigned>(values[0]), static_cast<unsigned>(values[1]),
-                  static_cast<unsigned>(values[2]), static_cast<unsigned>(values[3]),
-                  static_cast<unsigned>(values[4]), static_cast<unsigned>(values[5]),
-                  static_cast<unsigned>(values[6]));
-    pending.next_action_us = esp_timer_get_time() + retry_interval_us;
-    recon::status_display_set_state("ODESILAM");
-    recon::status_display_set_detail("CEKAM NA SERVER");
-    recon::status_display_set_progress(55);
+void save_chest() {
+    ESP_ERROR_CHECK(nvs_set_u32(chest_handle, "revision", chest.revision));
+    static constexpr const char *resource_keys[] = {"provisions", "silver", "hide", "lumber"};
+    static constexpr const char *transfer_keys[] = {"transfer_p", "transfer_s", "transfer_h", "transfer_l"};
+    for (size_t index = 0; index < chest.resources.size(); ++index) {
+        ESP_ERROR_CHECK(nvs_set_u32(chest_handle, resource_keys[index], chest.resources[index]));
+        ESP_ERROR_CHECK(nvs_set_u8(chest_handle, transfer_keys[index], chest.pending_card_transfer[index]));
+    }
+    ESP_ERROR_CHECK(nvs_set_u8(chest_handle, "server_cursor", chest.server_withdrawal_cursor));
+    for (size_t index = 0; index < chest.server_withdrawals.size(); ++index) {
+        char key[12];
+        snprintf(key, sizeof(key), "server_%u", static_cast<unsigned>(index));
+        ESP_ERROR_CHECK(nvs_set_str(chest_handle, key, chest.server_withdrawals[index].c_str()));
+    }
+    ESP_ERROR_CHECK(nvs_set_str(chest_handle, "card_sig", chest.pending_card_signature.c_str()));
+    ESP_ERROR_CHECK(nvs_set_str(chest_handle, "card_after", chest.pending_card_after_signature.c_str()));
+    ESP_ERROR_CHECK(nvs_set_u8(chest_handle, "card_op", chest.pending_card_operation));
+    ESP_ERROR_CHECK(nvs_commit(chest_handle));
+}
+
+void init_chest() {
+    // The chest is authoritative economic state. Never erase it automatically
+    // when NVS needs migration or repair; fail closed instead.
+    ESP_ERROR_CHECK(nvs_flash_init());
+    ESP_ERROR_CHECK(nvs_open(nvs_namespace, NVS_READWRITE, &chest_handle));
+    nvs_get_u32(chest_handle, "revision", &chest.revision);
+    static constexpr const char *resource_keys[] = {"provisions", "silver", "hide", "lumber"};
+    static constexpr const char *transfer_keys[] = {"transfer_p", "transfer_s", "transfer_h", "transfer_l"};
+    for (size_t index = 0; index < chest.resources.size(); ++index) {
+        nvs_get_u32(chest_handle, resource_keys[index], &chest.resources[index]);
+        nvs_get_u8(chest_handle, transfer_keys[index], &chest.pending_card_transfer[index]);
+    }
+    nvs_get_u8(chest_handle, "server_cursor", &chest.server_withdrawal_cursor);
+    chest.server_withdrawal_cursor %= chest.server_withdrawals.size();
+    for (size_t index = 0; index < chest.server_withdrawals.size(); ++index) {
+        char key[12];
+        snprintf(key, sizeof(key), "server_%u", static_cast<unsigned>(index));
+        chest.server_withdrawals[index] = nvs_string(key);
+    }
+    // Import the single retry ID used by the previous firmware revision.
+    if (chest.server_withdrawals[0].empty()) chest.server_withdrawals[0] = nvs_string("server_id");
+    chest.pending_card_signature = nvs_string("card_sig");
+    chest.pending_card_after_signature = nvs_string("card_after");
+    nvs_get_u8(chest_handle, "card_op", &chest.pending_card_operation);
+    ESP_ERROR_CHECK(chest.pending_card_operation <= 2 &&
+                    (chest.pending_card_operation == 0 || !chest.pending_card_signature.empty())
+                        ? ESP_OK : ESP_ERR_INVALID_STATE);
+}
+
+std::string make_depo_id() {
+    uint8_t mac[6]{};
+    ESP_ERROR_CHECK(esp_read_mac(mac, ESP_MAC_WIFI_STA));
+    char value[32];
+    snprintf(value, sizeof(value), "depo_%02x%02x%02x%02x%02x%02x",
+             mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
+    return value;
+}
+
+std::string card_signature(const std::string &uid, const recon::WorldResourceState &world) {
+    const auto values = resource_values(world.resources);
+    char value[96];
+    snprintf(value, sizeof(value), "%s_r%02X_%02X%02X%02X%02X", uid.c_str(), world.revision,
+             values[0], values[1], values[2], values[3]);
+    return value;
+}
+
+void send_hello() {
+    protocol_send("HELLO %s %lu %lu %lu %lu %lu", depo_id.c_str(),
+                  static_cast<unsigned long>(chest.revision),
+                  static_cast<unsigned long>(chest.resources[0]),
+                  static_cast<unsigned long>(chest.resources[1]),
+                  static_cast<unsigned long>(chest.resources[2]),
+                  static_cast<unsigned long>(chest.resources[3]));
+}
+
+void send_withdrawn(const char *withdrawal_id) {
+    protocol_send("WITHDRAWN %s %lu %lu %lu %lu %lu", withdrawal_id,
+                  static_cast<unsigned long>(chest.revision),
+                  static_cast<unsigned long>(chest.resources[0]),
+                  static_cast<unsigned long>(chest.resources[1]),
+                  static_cast<unsigned long>(chest.resources[2]),
+                  static_cast<unsigned long>(chest.resources[3]));
+}
+
+void apply_server_withdrawal(const char *withdrawal_id, const std::array<uint32_t, 4> &amounts) {
+    if (std::find(chest.server_withdrawals.begin(), chest.server_withdrawals.end(),
+                  withdrawal_id) != chest.server_withdrawals.end()) {
+        send_withdrawn(withdrawal_id);
+        return;
+    }
+    for (size_t index = 0; index < amounts.size(); ++index) {
+        if (chest.resources[index] < amounts[index]) {
+            ESP_LOGW(tag, "Withdrawal %s exceeds chest balance", withdrawal_id);
+            protocol_send("WITHDRAW_ERROR %s", withdrawal_id);
+            return;
+        }
+    }
+    for (size_t index = 0; index < amounts.size(); ++index) chest.resources[index] -= amounts[index];
+    ++chest.revision;
+    chest.server_withdrawals[chest.server_withdrawal_cursor] = withdrawal_id;
+    chest.server_withdrawal_cursor =
+        (chest.server_withdrawal_cursor + 1) % chest.server_withdrawals.size();
+    save_chest();
+    send_withdrawn(withdrawal_id);
+    recon::status_display_set_state("VYDEJ SERVERU");
+    recon::status_display_set_detail("SUROVINY ODECTENY");
+    recon::sound_success();
+}
+
+int hex_digit(char value) {
+    if (value >= '0' && value <= '9') return value - '0';
+    if (value >= 'a' && value <= 'f') return value - 'a' + 10;
+    if (value >= 'A' && value <= 'F') return value - 'A' + 10;
+    return -1;
+}
+
+std::string decode_component(const char *begin, const char *end) {
+    std::string decoded;
+    decoded.reserve(static_cast<size_t>(end - begin));
+    for (const char *cursor = begin; cursor < end; ++cursor) {
+        if (*cursor == '%' && cursor + 2 < end) {
+            const int high = hex_digit(cursor[1]);
+            const int low = hex_digit(cursor[2]);
+            if (high >= 0 && low >= 0) {
+                decoded.push_back(static_cast<char>((high << 4) | low));
+                cursor += 2;
+                continue;
+            }
+        }
+        decoded.push_back(*cursor);
+    }
+    return decoded;
 }
 
 void handle_protocol_line(const char *line) {
     const char *payload = std::strstr(line, "RECON/1 ");
     if (!payload) return;
     payload += 8;
-
-    char command[16]{};
+    char command[20]{};
     char first[128]{};
-    if (std::sscanf(payload, "%15s %127s", command, first) < 2) return;
-    const int64_t now_us = esp_timer_get_time();
+    if (std::sscanf(payload, "%19s %127s", command, first) < 2) return;
 
     if (!std::strcmp(command, "READY") && depo_id == first) {
         unsigned sequence = 0;
         unsigned rgb = 0;
         char team_id[64]{};
         char color[16]{};
-        if (std::sscanf(payload, "%15s %127s %u %63s %15s", command, first,
-                        &sequence, team_id, color) != 5 ||
-            std::strlen(color) != 6 || std::sscanf(color, "%06x", &rgb) != 1) {
-            ESP_LOGW(tag, "USB hub READY response has no valid team color");
-            return;
-        }
-        host_online = true;
-        last_host_message_us = now_us;
-        recon::status_display_set_team(team_id, rgb);
-        ESP_LOGI(tag, "Organizer USB hub connected: team=%s color=#%06x sequence=%u",
-                 team_id, rgb, sequence);
-        if (!pending.active) {
-            recon::status_display_set_state("READY");
-            recon::status_display_set_detail("USB HUB PRIPOJEN");
+        if (std::sscanf(payload, "%19s %127s %u %63s %15s", command, first,
+                        &sequence, team_id, color) == 5 && std::strlen(color) == 6 &&
+            std::sscanf(color, "%06x", &rgb) == 1) {
+            recon::status_display_set_team(team_id, rgb);
         }
         return;
     }
-    if (!pending.active || pending.request_id != first) return;
-    last_host_message_us = now_us;
-    host_online = true;
-    if (!std::strcmp(command, "ACK")) {
-        pending.acknowledged = true;
-        pending.next_action_us = now_us;
-        recon::status_display_set_state("POTVRZENO");
-        recon::status_display_set_detail("UKLADAM KARTU");
-        recon::status_display_set_progress(80);
-    } else if (!std::strcmp(command, "ERROR")) {
-        pending.next_action_us = now_us + retry_interval_us;
-        recon::status_display_set_state("CHYBA SERVERU");
-        recon::status_display_set_detail("OPAKUJI PRENOS");
-        recon::status_display_set_progress(0);
-        recon::sound_failure();
+    if (!std::strcmp(command, "WITHDRAW")) {
+        std::array<unsigned long, 4> parsed{};
+        if (std::sscanf(payload, "%19s %127s %lu %lu %lu %lu", command, first,
+                        &parsed[0], &parsed[1], &parsed[2], &parsed[3]) != 6) return;
+        std::array<uint32_t, 4> amounts{};
+        for (size_t index = 0; index < amounts.size(); ++index) {
+            if (parsed[index] > std::numeric_limits<uint32_t>::max()) return;
+            amounts[index] = static_cast<uint32_t>(parsed[index]);
+        }
+        apply_server_withdrawal(first, amounts);
+        return;
+    }
+    if (!std::strcmp(command, "NOTICE")) {
+        const char *id_start = std::strchr(payload, ' ');
+        if (!id_start) return;
+        ++id_start;
+        const char *title_start = std::strchr(id_start, ' ');
+        if (!title_start) return;
+        ++title_start;
+        const char *body_start = std::strchr(title_start, ' ');
+        if (!body_start) return;
+        const std::string title = decode_component(title_start, body_start);
+        ++body_start;
+        const std::string body = decode_component(body_start, payload + std::strlen(payload));
+        if (title.empty() || body.empty()) return;
+        if (last_notification_id == first) {
+            protocol_send("NOTICE_ACK %s", first);
+            return;
+        }
+        if (!active_notification_id.empty()) return;
+        active_notification_id = first;
+        const uint32_t duration_ms = recon::status_display_show_notification(title.c_str(), body.c_str());
+        notification_end_us = esp_timer_get_time() + static_cast<int64_t>(duration_ms) * 1'000;
+        // The alert is queued only after the popup has actually been accepted for display.
+        recon::sound_success();
     }
 }
 
@@ -178,85 +299,135 @@ void poll_serial_input() {
     }
 }
 
-bool subtract_deposit(recon::WorldResources &current, const recon::WorldResources &deposited) {
-    auto values = resource_values(current);
-    const auto remove = resource_values(deposited);
-    for (size_t index = 0; index < values.size(); ++index)
-        if (values[index] < remove[index]) return false;
-    current.provisions -= deposited.provisions;
-    current.silver -= deposited.silver;
-    current.gold -= deposited.gold;
-    current.stone -= deposited.stone;
-    current.cut_stone -= deposited.cut_stone;
-    current.lumber -= deposited.lumber;
-    current.hardwood -= deposited.hardwood;
-    return true;
+bool commit_card(recon::RfidReader &reader, const std::string &uid,
+                 const recon::WorldResourceState &world,
+                 const std::array<uint8_t, 4> &values) {
+    recon::WorldResourceState committed{};
+    return recon::world_resources_commit(
+        reader, world, world_resources(values), committed, uid);
 }
 
-bool commit_acknowledged_deposit(recon::RfidReader &reader) {
-    if (!reader.card_present() || reader.card_uid() != pending.card_uid) return false;
+void clear_card_journal() {
+    chest.pending_card_operation = 0;
+    chest.pending_card_signature.clear();
+    chest.pending_card_after_signature.clear();
+    chest.pending_card_transfer = {};
+    save_chest();
+}
 
-    recon::GwenlianCardState card{};
-    recon::WorldResourceState world{};
-    if (!recon::gwenlian_card_read(reader, card) ||
-        !recon::world_resources_read(reader, world)) return false;
-
-    recon::WorldResources remaining = world.resources;
-    if (!subtract_deposit(remaining, pending.deposited)) {
-        recon::status_display_set_state("KONFLIKT KARTY");
-        recon::status_display_set_detail("OBSAH KARTY SE ZMENIL");
-        recon::sound_failure();
-        pending.next_action_us = esp_timer_get_time() + commit_retry_us;
-        return false;
-    }
-
-    recon::WorldResourceState committed{};
-    if (!recon::world_resources_commit(reader, world, remaining, committed)) {
-        recon::status_display_set_state("CHYBA ZAPISU");
-        recon::status_display_set_detail("NEODEBIREJTE KARTU");
-        recon::sound_failure();
-        pending.next_action_us = esp_timer_get_time() + commit_retry_us;
-        return false;
-    }
-
-    protocol_send("COMMITTED %s", pending.request_id.c_str());
-    ESP_LOGI(tag, "Deposit %s committed to card; world revision %u -> %u",
-             pending.request_id.c_str(), world.revision, committed.revision);
-    pending = {};
-    recon::status_display_set_state("ULOZENO");
-    recon::status_display_set_detail("ODEBERTE KARTU");
+void finish_card_operation() {
+    const uint8_t operation = chest.pending_card_operation;
+    const auto transfer = chest.pending_card_transfer;
+    clear_card_journal();
+    protocol_send(operation == 1 ? "CARD DEPOSITED %u" : "CARD WITHDRAWN %u",
+                  resource_total(transfer));
+    recon::status_display_set_state(operation == 1 ? "VLOZENO" : "VYBRANO");
+    recon::status_display_set_detail(operation == 1 ? "KARTA JE PRAZDNA" : "ODEBERTE KARTU");
     recon::status_display_set_progress(100);
     recon::sound_success();
-    return true;
+    send_hello();
 }
 
-bool read_deposit_card(recon::RfidReader &reader, const std::string &uid,
-                       recon::GwenlianCardState &card,
-                       recon::WorldResourceState &world) {
-    if (!recon::gwenlian_card_read(reader, card) ||
-        !recon::world_resources_read(reader, world)) return false;
-    ESP_LOGI(tag, "Deposit card %s: player=%u world=%u total=%u", uid.c_str(),
-             card.player_numeric_id, world.revision, resource_total(world.resources));
-    return true;
+void deposit_card(recon::RfidReader &reader, const std::string &uid,
+                  const recon::WorldResourceState &world) {
+    const auto values = resource_values(world.resources);
+    const std::string signature = card_signature(uid, world);
+    if (chest.pending_card_operation != 1 || chest.pending_card_signature != signature) {
+        for (size_t index = 0; index < values.size(); ++index) {
+            if (chest.resources[index] > std::numeric_limits<uint32_t>::max() - values[index]) {
+                recon::status_display_set_state("SKLAD PLNY");
+                recon::sound_failure();
+                return;
+            }
+        }
+        for (size_t index = 0; index < values.size(); ++index) chest.resources[index] += values[index];
+        ++chest.revision;
+        chest.pending_card_operation = 1;
+        chest.pending_card_signature = signature;
+        chest.pending_card_transfer = values;
+        const recon::WorldResourceState after{
+            .revision = static_cast<uint8_t>(world.revision + 1),
+            .resources = {},
+        };
+        chest.pending_card_after_signature = card_signature(uid, after);
+        save_chest();
+    }
+    if (!commit_card(reader, uid, world, {})) {
+        recon::status_display_set_state("CHYBA ZAPISU");
+        recon::status_display_set_detail("VRATTE STEJNOU KARTU");
+        recon::sound_failure();
+        return;
+    }
+    finish_card_operation();
 }
 
-void begin_deposit(const std::string &uid, const recon::GwenlianCardState &card,
-                   const recon::WorldResourceState &world, int64_t now_us) {
-    pending = {
-        .active = true,
-        .request_id = make_request_id(uid, world),
-        .card_uid = uid,
-        .player_numeric_id = card.player_numeric_id,
-        .source = world,
-        .deposited = world.resources,
-        .next_action_us = now_us,
-    };
-    char detail[32];
-    snprintf(detail, sizeof(detail), "NAKLAD %u JEDNOTEK", resource_total(world.resources));
-    recon::status_display_set_state("KARTA NACTENA");
-    recon::status_display_set_detail(detail);
-    recon::status_display_set_progress(25);
-    recon::sound_card_presented();
+void withdraw_to_card(recon::RfidReader &reader, const std::string &uid,
+                      const recon::GwenlianCardState &card,
+                      const recon::WorldResourceState &world) {
+    const std::string signature = card_signature(uid, world);
+    std::array<uint8_t, 4> transfer{};
+    if (chest.pending_card_operation == 2 && chest.pending_card_signature == signature) {
+        transfer = chest.pending_card_transfer;
+    } else {
+        const uint8_t capacity = card.state_slots[0];
+        for (size_t index = 0; index < transfer.size(); ++index)
+            transfer[index] = static_cast<uint8_t>(std::min<uint32_t>(capacity, chest.resources[index]));
+        if (resource_total(transfer) == 0) {
+            recon::status_display_set_state("SKLAD PRAZDNY");
+            recon::status_display_set_detail("ZADNE SUROVINY");
+            recon::sound_card_presented();
+            return;
+        }
+        for (size_t index = 0; index < transfer.size(); ++index) chest.resources[index] -= transfer[index];
+        ++chest.revision;
+        chest.pending_card_operation = 2;
+        chest.pending_card_signature = signature;
+        chest.pending_card_transfer = transfer;
+        const recon::WorldResourceState after{
+            .revision = static_cast<uint8_t>(world.revision + 1),
+            .resources = world_resources(transfer),
+        };
+        chest.pending_card_after_signature = card_signature(uid, after);
+        save_chest();
+    }
+    if (!commit_card(reader, uid, world, transfer)) {
+        recon::status_display_set_state("CHYBA ZAPISU");
+        recon::status_display_set_detail("VRATTE STEJNOU KARTU");
+        recon::sound_failure();
+        return;
+    }
+    finish_card_operation();
+}
+
+void handle_card(recon::RfidReader &reader, const std::string &uid) {
+    recon::GwenlianCardState card{};
+    recon::WorldResourceState world{};
+    if (!recon::gwenlian_card_read(reader, card, uid) ||
+        !recon::world_resources_read(reader, world, uid)) {
+        recon::status_display_set_state("KARTA ODMITNUTA");
+        recon::status_display_set_detail("NEPLATNA KARTA GWENLIAN");
+        recon::sound_failure();
+        return;
+    }
+    const std::string signature = card_signature(uid, world);
+    if (chest.pending_card_operation != 0) {
+        if (!chest.pending_card_after_signature.empty() &&
+            chest.pending_card_after_signature == signature) {
+            finish_card_operation();
+            return;
+        }
+        if (chest.pending_card_signature != signature) {
+            recon::status_display_set_state("JINA KARTA");
+            recon::status_display_set_detail("VRATTE PUVODNI KARTU");
+            recon::sound_failure();
+            return;
+        }
+        if (chest.pending_card_operation == 1) deposit_card(reader, uid, world);
+        else withdraw_to_card(reader, uid, card, world);
+        return;
+    }
+    if (resources_empty(world.resources)) withdraw_to_card(reader, uid, card, world);
+    else deposit_card(reader, uid, world);
 }
 
 void init_usb_serial() {
@@ -275,87 +446,43 @@ void init_usb_serial() {
 }  // namespace
 
 extern "C" void app_main() {
+    init_chest();
     recon::RfidReader reader;
     reader.init();
     recon::status_display_init(recon::DisplayRole::depo, reader.version(), reader.healthy());
     recon::sound_effects_init();
     init_usb_serial();
     depo_id = make_depo_id();
-    ESP_LOGI(tag, "Depo ID: %s", depo_id.c_str());
 
-    if (!reader.healthy()) {
-        ESP_LOGE(tag, "MFRC522 is not responding (version 0x%02X)", reader.version());
-        recon::status_display_set_state("CHYBA HW");
-        recon::status_display_set_detail("MFRC522 NEODPOVIDA");
-    } else {
-        ESP_LOGI(tag, "Depo ready; MFRC522 version 0x%02X", reader.version());
-        recon::status_display_set_state("READY");
-        recon::status_display_set_detail("CEKAM NA USB HUB");
-    }
+    recon::status_display_set_state(reader.healthy() ? "READY" : "CHYBA HW");
+    recon::status_display_set_detail(reader.healthy() ? "PRILOZTE KARTU" : "MFRC522 NEODPOVIDA");
+    send_hello();
 
     while (true) {
         const int64_t now_us = esp_timer_get_time();
         poll_serial_input();
-
-        if (host_online && now_us - last_host_message_us > host_timeout_us) {
-            host_online = false;
-            if (!pending.active) {
-                recon::status_display_set_state("READY");
-                recon::status_display_set_detail("CEKAM NA USB HUB");
-            }
-        }
         if (now_us >= next_hello_us) {
             send_hello();
             next_hello_us = now_us + hello_interval_us;
         }
+        if (!active_notification_id.empty() && now_us >= notification_end_us) {
+            recon::status_display_clear_notification();
+            protocol_send("NOTICE_ACK %s", active_notification_id.c_str());
+            last_notification_id = active_notification_id;
+            active_notification_id.clear();
+            notification_end_us = 0;
+        }
 
         const recon::CardEvent event = reader.poll();
         if (event.type == recon::CardEventType::presented) {
-            ESP_LOGI(tag, "Card presented: %s", event.uid.c_str());
             recon::status_display_set_card(event.uid, true);
-            if (pending.active) {
-                if (pending.card_uid == event.uid) {
-                    pending.next_action_us = now_us;
-                    recon::status_display_set_state(pending.acknowledged ? "POTVRZENO" : "CEKA NA SERVER");
-                    recon::status_display_set_detail(pending.acknowledged ? "UKLADAM KARTU" : "OBNOVUJI PRENOS");
-                } else {
-                    recon::status_display_set_state("JINA KARTA");
-                    recon::status_display_set_detail("VRATTE PUVODNI KARTU");
-                    recon::sound_failure();
-                }
-            } else {
-                recon::GwenlianCardState card{};
-                recon::WorldResourceState world{};
-                if (!read_deposit_card(reader, event.uid, card, world)) {
-                    recon::status_display_set_state("KARTA ODMITNUTA");
-                    recon::status_display_set_detail("NEPLATNA KARTA GWENLIAN");
-                    recon::status_display_set_progress(0);
-                    recon::sound_failure();
-                } else if (resources_empty(world.resources)) {
-                    recon::status_display_set_state("KARTA PRAZDNA");
-                    recon::status_display_set_detail("ZADNE SUROVINY");
-                    recon::status_display_set_progress(0);
-                    recon::sound_card_presented();
-                } else {
-                    begin_deposit(event.uid, card, world, now_us);
-                }
-            }
+            handle_card(reader, event.uid);
         } else if (event.type == recon::CardEventType::removed) {
-            ESP_LOGI(tag, "Card removed: %s", event.uid.c_str());
             recon::status_display_set_card(event.uid, false);
             recon::status_display_set_state("READY");
-            recon::status_display_set_detail(pending.active ? "VRATTE KARTU K DOKONCENI" :
-                                              host_online ? "USB HUB PRIPOJEN" : "CEKAM NA USB HUB");
+            recon::status_display_set_detail("PRILOZTE KARTU");
             recon::status_display_set_progress(0);
             recon::sound_card_removed();
-        }
-
-        if (pending.active && pending.acknowledged && now_us >= pending.next_action_us) {
-            commit_acknowledged_deposit(reader);
-        } else if (pending.active && !pending.acknowledged && host_online &&
-                   reader.card_present() && reader.card_uid() == pending.card_uid &&
-                   now_us >= pending.next_action_us) {
-            send_pending();
         }
 
         recon::status_display_tick();

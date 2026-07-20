@@ -76,46 +76,35 @@ test("LAN HTTP surface separates admin and team projections and accepts orders",
     assert.equal((await fetch(`${base}/depo-mux`)).status,200);
     assert.equal((await fetch(`${base}/assets/depo-mux.js`)).status,200);
     const mux=await fetch(`${base}/api/world/depo-mux`,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({messages:[
-      {messageId:"status-1",type:"status",depoId:"depo_one",teamId:"modra"},
-      {messageId:"deposit-1",type:"deposit",requestId:"card-rev-1",depoId:"depo_one",teamId:"modra",cardUid:"04A1B2C3",playerNumericId:1,resources:{silver:3}},
-      {messageId:"deposit-2",type:"deposit",requestId:"card-rev-1",depoId:"depo_two",teamId:"cervena",cardUid:"04A1B2C3",playerNumericId:1,resources:{gold:2}},
+      {messageId:"status-1",type:"status",depoId:"depo_one",teamId:"modra",revision:1,resources:{provisions:255,silver:40,hide:40,lumber:40}},
+      {messageId:"status-2",type:"status",depoId:"depo_two",teamId:"cervena",revision:1,resources:{provisions:7,silver:8,hide:10,lumber:12}},
     ]})});
     assert.equal(mux.status,200);
-    const muxBody=await mux.json() as {responses:Array<{ok:boolean;storage:{silver:number;gold:number};team:{id:string;color:string}}>};
-    assert.deepEqual(muxBody.responses.map(item=>item.ok),[true,true,true]);
-    assert.deepEqual(muxBody.responses.slice(0,2).map(item=>({id:item.team.id,color:item.team.color})),[
-      {id:"modra",color:"#2563eb"},{id:"modra",color:"#2563eb"},
-    ]);
-    assert.deepEqual({id:muxBody.responses[2]!.team.id,color:muxBody.responses[2]!.team.color},{id:"cervena",color:"#dc2626"});
-    assert.equal(muxBody.responses[2]!.storage.silver,0);
-    assert.equal(muxBody.responses[2]!.storage.gold,2);
+    const muxBody=await mux.json() as {responses:Array<{ok:boolean;storage:{silver:number;hide:number};team:{id:string;color:string}}>};
+    assert.deepEqual(muxBody.responses.map(item=>item.ok),[true,true]);
+    assert.deepEqual({id:muxBody.responses[0]!.team.id,color:muxBody.responses[0]!.team.color},{id:"modra",color:"#2563eb"});
+    assert.deepEqual({id:muxBody.responses[1]!.team.id,color:muxBody.responses[1]!.team.color},{id:"cervena",color:"#dc2626"});
+    assert.equal(muxBody.responses[0]!.storage.silver,40);
+    assert.equal(muxBody.responses[1]!.storage.hide,10);
     const muxRetry=await fetch(`${base}/api/world/depo-mux`,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({messages:[
-      {messageId:"deposit-1-retry",type:"deposit",requestId:"card-rev-1",depoId:"depo_one",teamId:"modra",cardUid:"04A1B2C3",playerNumericId:1,resources:{silver:3}},
+      {messageId:"status-1-retry",type:"status",depoId:"depo_one",teamId:"modra",revision:1,resources:{provisions:255,silver:40,hide:40,lumber:40}},
       {messageId:"bad",type:"nonsense",depoId:"depo_bad",teamId:"modra"},
     ]})});
     const muxRetryBody=await muxRetry.json() as {responses:Array<{ok:boolean;storage?:{silver:number}}>};
-    assert.equal(muxRetryBody.responses[0]!.storage!.silver,3,"a retried DEPO message must be idempotent");
+    assert.equal(muxRetryBody.responses[0]!.storage!.silver,40,"an unchanged chest sync must be idempotent");
     assert.equal(muxRetryBody.responses[1]!.ok,false,"one invalid DEPO message must not fail the batch");
-    const deposit=await fetch(`${base}/api/world/storage`,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({requestId:"load-1",teamId:"modra",depoId:"test_depo",cardUid:"04A1B2C3",playerNumericId:1,resources:{provisions:255,silver:40,stone:40,lumber:40}})});
-    assert.equal(deposit.status,200);
-    const retry=await fetch(`${base}/api/world/storage`,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({requestId:"load-1",teamId:"modra",depoId:"test_depo",cardUid:"04A1B2C3",playerNumericId:1,resources:{provisions:255,silver:40,stone:40,lumber:40}})});
-    assert.equal(retry.status,200);
-    const retryStorage=((await retry.json()) as {storage:{provisions:number;silver:number;gold:number}}).storage;
-    assert.equal(retryStorage.provisions,255);
-    assert.equal(retryStorage.silver,43);
-    assert.equal(retryStorage.gold,0);
-    const adjusted=await fetch(`${base}/api/admin/storage`,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({requestId:"storage-adjust-1",teamId:"cervena",resources:{provisions:7,silver:8,gold:9,stone:10,cut_stone:11,lumber:12,hardwood:13}})});
-    assert.equal(adjusted.status,200);
-    const redStorage=((await adjusted.json()) as {storage:{provisions:number;silver:number}}).storage;
-    assert.deepEqual({provisions:redStorage.provisions,silver:redStorage.silver},{provisions:7,silver:8});
+    const deposit=await fetch(`${base}/api/world/storage`,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({requestId:"load-1",teamId:"modra",depoId:"test_depo",cardUid:"04A1B2C3",playerNumericId:1,resources:{provisions:255,silver:40,hide:40,lumber:40}})});
+    assert.equal(deposit.status,400,"the server must not accept card deposits");
+    const adjusted=await fetch(`${base}/api/admin/storage`,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({requestId:"storage-adjust-1",teamId:"cervena",resources:{provisions:7,silver:8,hide:10,lumber:12}})});
+    assert.equal(adjusted.status,400,"the server must not overwrite an authoritative chest");
     const blueStorage=((await (await fetch(`${base}/api/team/modra/state`)).json()) as {state:{resourceStorage:{provisions:number}}}).state.resourceStorage;
     const adjustedRedStorage=((await (await fetch(`${base}/api/team/cervena/state`)).json()) as {state:{resourceStorage:{provisions:number}}}).state.resourceStorage;
-    assert.equal(blueStorage.provisions,255,"adjusting red storage must not change blue storage");
+    assert.equal(blueStorage.provisions,255);
     assert.equal(adjustedRedStorage.provisions,7);
     await fetch(`${base}/api/admin/action`,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({action:"start",requestId:"start-1"})});
     await fetch(`${base}/api/admin/action`,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({action:"banditAdd",requestId:"bandit-add-1"})});
     const economy=await fetch(`${base}/api/admin/config/economy`,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({
-      requestId:"economy-1",recruitmentCosts:{scout:{currency:11},patrol:{currency:17},builder:{}},towerCost:{stone:20,lumber:10},
+      requestId:"economy-1",recruitmentCosts:{scout:{currency:11},patrol:{currency:17},builder:{}},towerCost:{hide:20,lumber:10},
       scoutTravelProvisionsPerKm:{basic:.08,advanced:.12},patrolTravelProvisionsPerKm:{basic:.1,advanced:.14},builderTravelProvisionsPerKm:.12,
     })});
     assert.equal(economy.status,200,"economy must remain configurable while running");
@@ -128,6 +117,27 @@ test("LAN HTTP surface separates admin and team projections and accepts orders",
     assert.equal(((await baitQuote.json()) as {quote:{travelCost:number}}).quote.travelCost,0);
     const baitOrder=await fetch(`${base}/api/team/modra/order`,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({action:"bait",unitId:"builder-modra-1",targetNodeId:"C",requestId:"bait-1"})});
     assert.equal(baitOrder.status,200);
+    const chest={provisions:255,silver:40,hide:40,lumber:40}; let chestRevision=1;
+    const expectedWithdrawals=runtime.engine.state.resourceWithdrawals.filter(item=>item.teamId==="modra").length;
+    assert.ok(expectedWithdrawals>0,"resource-bearing orders must enter the physical DEPO queue");
+    let confirmedWithdrawals=0;
+    while (runtime.engine.state.resourceWithdrawals.some(item=>item.teamId==="modra")) {
+      const withdrawalPoll=await fetch(`${base}/api/world/depo-mux`,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({messages:[
+        {messageId:`withdrawal-poll-${confirmedWithdrawals}`,type:"status",depoId:"depo_one",teamId:"modra",revision:chestRevision,resources:chest},
+      ]})});
+      const withdrawalBody=await withdrawalPoll.json() as {responses:Array<{withdrawals:Array<{id:string;resources:Partial<Record<"provisions"|"silver"|"hide"|"lumber",number>>}>}>};
+      assert.equal(withdrawalBody.responses[0]!.withdrawals.length,1,"the server must issue one physical withdrawal at a time");
+      const withdrawal=withdrawalBody.responses[0]!.withdrawals[0]!;
+      for (const resource of ["provisions","silver","hide","lumber"] as const) chest[resource]-=withdrawal.resources[resource]??0;
+      chestRevision+=1;
+      const confirmed=await fetch(`${base}/api/world/depo-mux`,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({messages:[
+        {messageId:`confirm-${withdrawal.id}`,type:"withdrawn",depoId:"depo_one",teamId:"modra",withdrawalId:withdrawal.id,revision:chestRevision,resources:chest},
+      ]})});
+      assert.equal(confirmed.status,200);
+      confirmedWithdrawals+=1;
+    }
+    assert.equal(confirmedWithdrawals,expectedWithdrawals);
+    assert.equal(runtime.engine.state.resourceWithdrawals.filter(item=>item.teamId==="modra").length,0);
     const blue = await (await fetch(`${base}/api/team/modra/state`)).json() as {state:{missions:unknown[]}};
     const red = await (await fetch(`${base}/api/team/cervena/state`)).json() as {state:{missions:unknown[]}};
     const admin = await (await fetch(`${base}/api/admin/state`)).json() as {ticksPerSecond:number;state:{campNodeId:string,missions:unknown[],bandits:Array<Record<string,unknown>>}};

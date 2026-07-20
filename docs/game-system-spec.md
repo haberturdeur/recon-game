@@ -205,10 +205,9 @@ from dispatch until its locked mission completes. Units may transfer between
 friendly bases by traveling the road network. Newly recruited units appear at
 the central base after a configurable simulated recruitment delay.
 
-Recruitment consumes the configured amount of shared currency when it starts.
-Silver is consumed before gold for a basic request. An advanced request requires
-gold; a basic request paid entirely in gold also produces an advanced unit.
-Patrols and scouts support basic and advanced tiers. Builders remain standard.
+Recruitment consumes the configured amount of silver when it starts. Patrols
+and scouts support basic and advanced tiers selected directly in the recruitment
+order. Builders remain standard.
 
 Only stationary scouts at their destination, patrols, and active static
 structures perform detection.
@@ -271,9 +270,8 @@ A rejected or duplicate command consumes nothing.
 - The target must be a road point whose shortest route is within that station's
   deployment limit.
 - Travel time and cost use the full outbound-and-return route.
-- Starting construction atomically consumes the configured stone and lumber
-  cost in addition to travel provisions. Standard stone/lumber is used before
-  cut stone/hardwood.
+- Starting construction atomically consumes the configured hide and lumber
+  cost in addition to travel provisions.
 - On arrival, the party builds for a configured duration.
 - The outpost activates when building completes; the party then returns to its
   origin.
@@ -394,9 +392,9 @@ same for all teams.
 Static structures create immediate individual sighting reports. A returning
 patrol or scout creates one debrief containing all buffered sightings in
 chronological order and an explicit completion result. A mission with no
-sightings still generates a negative debrief. The organizer must mark reports
-as verbally delivered; this acknowledgement affects audit history, not
-simulation outcomes or ranking.
+sightings still generates a negative debrief. Web report status controls are
+optional audit metadata; DEPO delivery does not require a human acknowledgement
+and status does not affect simulation outcomes or ranking.
 
 Immediate delivery is implemented as a reporting policy. A future version may
 replace it with periodic runners without changing observation or detection
@@ -449,7 +447,7 @@ Named reusable presets contain at least:
 - scout tiers: maximum stay time and travel-cost rate;
 - builder and other unit travel-cost rates;
 - scout, patrol, and builder recruitment costs;
-- outpost stone and lumber costs;
+- outpost hide and lumber costs;
 - central-base and outpost deployment limits;
 - structure, patrol, and scout camp-search radii;
 - scout travel versus on-site search radii;
@@ -556,46 +554,103 @@ demonstrate all of the following:
 
 ## 15. Resource storage and cards
 
-The match owns one shared, event-sourced store. Its physical counters are
-`provisions`, `silver`, `gold`, `stone`, `cut_stone`, `lumber`, and `hardwood`.
-Travel consumes provisions; recruitment consumes silver/gold; outpost construction
-consumes stone/cut stone and lumber/hardwood. Admins may change recruitment,
+Each team owns one physical DEPO chest. Its persistent counters are
+`provisions`, `silver`, `hide`, and `lumber`. Travel consumes provisions;
+recruitment consumes silver; outpost construction consumes hides and lumber. Admins may change recruitment,
 construction, and per-kilometre travel costs during any match phase. Existing
 locked orders retain the cost recorded in their event.
 
 Depo boxes do not join the LAN. They connect by USB serial to an organizer PC
 and speak the line-oriented `RECON/1` protocol. The organizer opens
 `/depo-mux` in a Web Serial capable browser and may attach multiple DEPO ports.
-The page batches status and deposit messages through unauthenticated
+The page batches chest status and withdrawal-confirmation messages through unauthenticated
 `POST /api/world/depo-mux`; each
 message carries a DEPO ID and receives an independent response, so one bad or
-disconnected box does not block the others. The older direct storage endpoint
-remains available for diagnostics and compatibility, but production DEPO
-firmware contains no HTTP client, server URL, or Wi-Fi credentials. The storage
-endpoints intentionally have no authentication on the trusted game LAN.
+disconnected box does not block the others. Production DEPO firmware contains
+no HTTP client, server URL, or Wi-Fi credentials.
 The hub assigns every stable DEPO ID to a configured team and retains the
 mapping in organizer-browser local storage. Unassigned boxes may report HELLO
-but cannot deposit resources. Every successful status response includes the
+but cannot receive server withdrawals. Every successful status response includes the
 team ID, display name, and RGB color; the hub sends the ID and color back over
-the originating serial port and the box applies them to its display. Multiple
-DEPO boxes may be assigned to the same team. Each team has an independent
-resource store; deposits and order costs affect only the assigned team. The
-admin may replace any team's seven resource quantities with an audited event.
+the originating serial port and the box applies them to its display. Only one
+main DEPO chest may be assigned to a team. The server mirrors its reported
+balance for quoting orders but cannot add resources or replace the balance.
+
+The DEPO stores its balance and revision in NVS. A non-empty card transfers all
+four counters into that chest and is cleared transactionally. An empty card
+withdraws as much of every resource as possible, independently capped by its
+Strength capacity. Card operations are journaled in NVS so an interrupted write
+requires the original card and does not credit or debit the chest twice.
+
+When an order is accepted, its event records an idempotent physical withdrawal
+request in addition to reserving the mirrored balance. The USB hub delivers one
+request at a time. DEPO subtracts it durably, remembers its ID, and reports the
+new chest revision and balance. Repeated delivery returns the existing result
+without another subtraction.
+
+The same bridge delivers private spotting notifications to the assigned DEPO.
+Only reports containing a bandit or camp observation create a popup; negative
+debriefs do not. Each notification carries the web report's narrative title and
+body. DEPO plays an arrival sound, displays that story in a full-screen popup for
+at least ten seconds, scrolls longer bodies through their final line, and only
+then acknowledges it. Acknowledgements are event-sourced, so
+reconnects and server restarts do not repeat alerts that were already shown.
+Alerts are delivered one at a time and never cross team boundaries. No organizer
+must monitor the team page to relay a sighting, although the Web Serial hub must
+remain connected as the transport.
 
 The card's world payload uses two eight-byte banks. Each bank is:
 
 ```text
-revision | provisions | silver | gold | stone | cut_stone | lumber | hardwood
+revision | provisions | silver | reserved | hide | reserved | lumber | reserved
 ```
 
-The inactive bank's seven counters are written first and its wrapping revision
+The inactive bank's counters are written first and its wrapping revision
 byte last. The newer modular revision is authoritative, so interrupted writes
-leave the previous bank valid. A successful mux response is returned to the
-originating USB port before the box subtracts the acknowledged counters. The
-request ID is derived from card UID, world revision, and the counter snapshot;
-retries and firmware restarts therefore do not double-credit an unchanged card.
+leave the previous bank valid.
+The reserved bytes retain the old premium-counter positions. When an older card
+is first read, gold is folded into silver, stone and cut stone are folded into
+hides, and hardwood is folded into lumber.
 
-## 16. Deliberately deferred work
+## 16. Card Enchanter
+
+The Enchanter is an offline touch-operated box. Presenting a valid player card
+shows four upgrade buttons for Strength, Intelligence, Agility, and Luck. Each
+button shows the current and next level, the resource price, and the matching
+resource balance carried on that card. A choice is disabled and greyed out when
+the card cannot afford it or the stat is already 255.
+
+Each successful purchase increases the selected stat by one. Strength costs
+provisions, Intelligence costs silver, Agility costs hides, and Luck costs
+lumber. Every choice costs the full per-resource carrying capacity of the card,
+equal to its current Strength value. Thus a Strength-5 card pays 5 of the mapped
+resource for any upgrade. A zero-Strength card cannot be enchanted because it
+cannot make a resource payment.
+
+Before changing a card, the box persists an NVS transaction journal containing
+the card UID and both original bank revisions. It commits the resource deduction
+first and the core-stat update second, each through the respective inactive bank.
+If power is lost or the card is removed, only that same card can resume the
+operation. The recorded revisions and values let the box recognize either
+completed stage and avoid charging or upgrading twice.
+
+## 17. Card initialization
+
+Card initialization uses a dedicated firmware image rather than a DEPO mode, so
+normal chest operation cannot accidentally overwrite a player card. It forcibly
+formats any presented writable Ultralight card with Gwenlian magic `0x47`, format
+version 1, a nonzero sequential player number, Strength, Intelligence, Agility,
+and Luck at 1, the remaining four core slots at zero, and all four resources at
+zero. Existing valid stats, identity, and resources are deliberately destroyed.
+
+The old header is invalidated before both copies of the core and world
+transactional banks are written and verified, then the replacement header is
+published. The initializer journals the card UID and allocated player number in
+NVS before writing. An interrupted operation accepts only that same UID and
+advances the persistent player-number counter only after the complete default
+payload is readable.
+
+## 18. Deliberately deferred work
 
 - Player-facing software.
 - Team authentication on the controlled LAN.

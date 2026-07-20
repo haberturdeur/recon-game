@@ -3,10 +3,11 @@ import test from "node:test";
 import { MatchEngine, replayEvents } from "../domain/engine.js";
 import { defaultMovementSpeedsForMap } from "../domain/map-config.js";
 import { defaultConfig, exampleTeams, syntheticMap } from "../domain/synthetic-map.js";
+import { depoNotifications } from "../server/http-server.js";
 import type { DomainEvent, GameConfig, MatchState } from "../domain/types.js";
 
 async function fund(engine:MatchEngine) {
-  for (const team of engine.state.teams) await engine.depositResources(team.id,`test_depo_${team.id}`,"04A1B2C3",1,{provisions:255,silver:255,gold:255,stone:255,cut_stone:255,lumber:255,hardwood:255});
+  for (const team of engine.state.teams) await engine.syncResourceChest(team.id,`depo_${team.id}`,1,{provisions:255,silver:255,hide:255,lumber:255});
 }
 
 async function createEngine(configChanges: Partial<GameConfig> = {}, campNodeId = "E2") {
@@ -32,27 +33,81 @@ test("default teams use the six configured Czech colors",()=>{
   ]);
 });
 
-test("runtime economy charges storage atomically and premium payment creates premium units",async()=>{
+test("runtime economy charges tierless storage atomically and preserves requested unit tiers",async()=>{
   const {engine}=await createEngine({banditCount:0});
   await engine.start();
   await engine.configureEconomy({
-    economy:{recruitmentCosts:{scout:{currency:12},patrol:{currency:18},builder:{}},towerCost:{stone:20,lumber:10}},
+    economy:{recruitmentCosts:{scout:{currency:12},patrol:{currency:18},builder:{}},towerCost:{hide:20,lumber:10}},
     scoutTravelProvisionsPerKm:{basic:.08,advanced:.12},patrolTravelProvisionsPerKm:{basic:.1,advanced:.14},builderTravelProvisionsPerKm:.12,
   });
   const advanced=await engine.recruit("modra","scout","advanced");
   assert.equal(advanced.tierId,"advanced");
-  assert.equal(engine.resourceStorageForTeam("modra").gold,243);
+  assert.equal(engine.resourceStorageForTeam("modra").silver,243);
   const standard=await engine.recruit("modra","scout","basic");
   assert.equal(standard.tierId,"basic");
-  assert.equal(engine.resourceStorageForTeam("modra").silver,243);
+  assert.equal(engine.resourceStorageForTeam("modra").silver,231);
   const beforeProvisions=engine.resourceStorageForTeam("modra").provisions;
   const mission=await engine.dispatchPatrol("modra","patrol-modra-1",["E1"]);
   assert.equal(engine.resourceStorageForTeam("modra").provisions,beforeProvisions-mission.travelCost);
-  const beforeStone=engine.resourceStorageForTeam("modra").stone; const beforeLumber=engine.resourceStorageForTeam("modra").lumber;
+  const beforeHide=engine.resourceStorageForTeam("modra").hide; const beforeLumber=engine.resourceStorageForTeam("modra").lumber;
   await engine.dispatchConstruction("modra","builder-modra-1","E1");
-  assert.equal(engine.resourceStorageForTeam("modra").stone,beforeStone-20);
+  assert.equal(engine.resourceStorageForTeam("modra").hide,beforeHide-20);
   assert.equal(engine.resourceStorageForTeam("modra").lumber,beforeLumber-10);
   assert.equal(engine.resourceStorageForTeam("cervena").provisions,255,"blue spending must not affect red storage");
+});
+
+test("DEPO chest syncs reserve orders until physical withdrawals are confirmed",async()=>{
+  const {engine}=await createEngine({banditCount:0});
+  const physical={provisions:100,silver:100,hide:100,lumber:100};
+  await engine.syncResourceChest("modra","depo_modra",2,physical);
+  await engine.start();
+  await engine.recruit("modra","scout","advanced");
+  assert.equal(engine.resourceStorageForTeam("modra").silver,90);
+  assert.equal(engine.state.resourceWithdrawals.length,1);
+  await engine.syncResourceChest("modra","depo_modra",2,physical);
+  assert.equal(engine.resourceStorageForTeam("modra").silver,90,"an unchanged physical report must not release a reservation");
+  const withdrawal=engine.state.resourceWithdrawals[0]!;
+  const after={...physical,silver:90};
+  await assert.rejects(
+    ()=>engine.confirmResourceWithdrawal("modra","depo_modra",withdrawal.id,2,physical),
+    /Invalid withdrawal revision/,
+  );
+  await assert.rejects(
+    ()=>engine.confirmResourceWithdrawal("modra","depo_modra",withdrawal.id,3,physical),
+    /does not match/,
+  );
+  assert.equal(engine.state.resourceWithdrawals.length,1,"invalid confirmation must remain queued");
+  await engine.confirmResourceWithdrawal("modra","depo_modra",withdrawal.id,3,after);
+  assert.equal(engine.state.resourceWithdrawals.length,0);
+  assert.deepEqual(engine.resourceStorageForTeam("modra"),after);
+
+  await engine.recruit("modra","scout","basic");
+  const retriedWithdrawal=engine.state.resourceWithdrawals[0]!;
+  const afterRetry={...after,silver:after.silver-10};
+  await engine.syncResourceChest("modra","depo_modra",4,afterRetry);
+  assert.equal(engine.state.resourceWithdrawals.some(item=>item.id===retriedWithdrawal.id),false,
+    "a post-deduction HELLO must safely complete a confirmation lost in transit");
+  assert.deepEqual(engine.resourceStorageForTeam("modra"),afterRetry);
+  await engine.syncResourceChest("modra","depo_modra",5,{...afterRetry,silver:5});
+  assert.equal(engine.resourceStorageForTeam("modra").silver,5,"local empty-card withdrawals must update the mirror");
+  await assert.rejects(()=>engine.syncResourceChest("modra","depo_other",5,after),/different DEPO/);
+});
+
+test("spotted reports are queued once for the team's DEPO popup",async()=>{
+  const {engine}=await createEngine({banditCount:0});
+  await engine.start();
+  const mission=await engine.dispatchPatrol("modra","patrol-modra-1",["E2"]);
+  const campArrival=mission.segments.find(segment=>segment.toNodeId==="E2")!.endMinute;
+  await engine.tick(campArrival-engine.state.simMinute);
+  await engine.tick(mission.endsAtMinute-engine.state.simMinute);
+  const notifications=depoNotifications(engine.state,"modra");
+  assert.equal(notifications.length,1);
+  const webReport=engine.teamView("modra").reports[0]!;
+  assert.equal(notifications[0]!.titleCs,webReport.titleCs);
+  assert.equal(notifications[0]!.bodyCs,webReport.bodyCs);
+  await engine.acknowledgeDepoNotification("modra","depo_modra",notifications[0]!.id);
+  assert.deepEqual(depoNotifications(engine.state,"modra"),[]);
+  assert.equal(depoNotifications(engine.state,"cervena").length,0,"private spotting alerts must not cross teams");
 });
 
 test("patrol is locked, priced for its closed route, discovers camp, and reports on return", async () => {
@@ -250,7 +305,7 @@ test("admin can manage logical bandits while they are in recovery and replay the
 
 test("domain events replay into the same durable state", async () => {
   const { engine, events } = await createEngine({ banditCount: 0 });
-  await engine.setTeamResourceStorage("cervena",{provisions:1,silver:2,gold:3,stone:4,cut_stone:5,lumber:6,hardwood:7});
+  await engine.setTeamResourceStorage("cervena",{provisions:1,silver:2,hide:4,lumber:6});
   await engine.start();
   const mission = await engine.dispatchScout("modra", "scout-modra-1", "N1", 0);
   await engine.tick(mission.endsAtMinute - engine.state.simMinute);
@@ -262,9 +317,9 @@ test("legacy shared storage is copied into every team inventory on recovery",asy
   const {engine}=await createEngine({banditCount:0});
   const legacy=structuredClone(engine.state) as Omit<MatchState,"resourceStorageByTeam">&{resourceStorageByTeam?:MatchState["resourceStorageByTeam"]};
   delete legacy.resourceStorageByTeam;
-  legacy.resourceStorage={provisions:9,silver:8,gold:7,stone:6,cut_stone:5,lumber:4,hardwood:3};
+  legacy.resourceStorage={provisions:9,silver:8,gold:7,stone:6,cut_stone:5,lumber:4,hardwood:3} as unknown as MatchState["resourceStorage"];
   const recovered=MatchEngine.recover(legacy as MatchState,async()=>undefined,1);
-  for (const team of recovered.state.teams) assert.deepEqual(recovered.resourceStorageForTeam(team.id),legacy.resourceStorage);
+  for (const team of recovered.state.teams) assert.deepEqual(recovered.resourceStorageForTeam(team.id),{provisions:9,silver:15,hide:11,lumber:7});
 });
 
 test("movement speeds are configurable and durable only during preparation", async () => {

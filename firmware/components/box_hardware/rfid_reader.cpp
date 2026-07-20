@@ -77,7 +77,16 @@ CardEvent RfidReader::poll() {
 }
 
 bool RfidReader::read_page(uint8_t page, std::array<uint8_t, 4> &data) {
+    return read_page_for_uid(page, data, {});
+}
+
+bool RfidReader::read_page_for_uid(uint8_t page, std::array<uint8_t, 4> &data,
+                                   const std::string &expected_uid) {
     if (!select_card()) return false;
+    if (!expected_uid.empty() && selected_uid() != expected_uid) {
+        finish_card();
+        return false;
+    }
     uint8_t buffer[18]{};
     uint8_t size = sizeof(buffer);
     const auto status = reader_.MIFARE_Read(page, buffer, &size);
@@ -87,7 +96,16 @@ bool RfidReader::read_page(uint8_t page, std::array<uint8_t, 4> &data) {
 }
 
 bool RfidReader::write_page_verified(uint8_t page, const std::array<uint8_t, 4> &data) {
+    return write_page_verified_for_uid(page, data, {});
+}
+
+bool RfidReader::write_page_verified_for_uid(uint8_t page, const std::array<uint8_t, 4> &data,
+                                             const std::string &expected_uid) {
     if (page < 4 || !select_card()) return false;
+    if (!expected_uid.empty() && selected_uid() != expected_uid) {
+        finish_card();
+        return false;
+    }
     const auto write_status = reader_.MIFARE_Ultralight_Write(
         page, const_cast<uint8_t *>(data.data()), data.size());
     if (write_status != MFRC522Constants::STATUS_OK) {

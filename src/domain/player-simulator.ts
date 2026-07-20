@@ -87,8 +87,8 @@ function deterministicRandom(seed:string) {
   };
 }
 
-function canAfford(storage:ResourceStorage,cost:ResourceCost,premiumOnly=false):boolean {
-  try { allocateResourceCost(storage,cost,premiumOnly); return true; }
+function canAfford(storage:ResourceStorage,cost:ResourceCost):boolean {
+  try { allocateResourceCost(storage,cost); return true; }
   catch { return false; }
 }
 
@@ -355,8 +355,7 @@ async function runTrial(options:SimulationOptions,model:SimulationModel,policy:S
       const recruitedType:UnitType=policy==="intelligence"&&intelligenceBuilders<4?"builder":"scout";
       const scoutTier=Object.values(engine.state.config.scoutTiers).sort((a,b)=>(b.maxStayMinutes??0)-(a.maxStayMinutes??0))[0]?.id??"basic";
       const tierId=recruitedType==="scout"&&policy==="intelligence"?scoutTier:recruitedType==="scout"?"basic":"standard";
-      const premiumOnly=recruitedType!=="builder"&&tierId==="advanced";
-      if (canAfford(teamStorage(),engine.state.config.economy.recruitmentCosts[recruitedType],premiumOnly)) {
+      if (canAfford(teamStorage(),engine.state.config.economy.recruitmentCosts[recruitedType])) {
         await engine.recruit(team.id,recruitedType,tierId); unitsBought+=1;
       }
       nextPurchase+=purchaseIntervalRealMinutes*60*options.ticksPerSecond;

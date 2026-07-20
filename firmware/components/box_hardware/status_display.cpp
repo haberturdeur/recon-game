@@ -14,6 +14,7 @@
 #include <esp_timer.h>
 #include <lvgl.h>
 
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
 
@@ -37,6 +38,11 @@ constexpr lv_color_t depo_accent = LV_COLOR_MAKE(0x20, 0xd8, 0xd2);
 constexpr lv_color_t depo_dim = LV_COLOR_MAKE(0x18, 0x4a, 0x54);
 constexpr lv_color_t depo_background = LV_COLOR_MAKE(0x06, 0x14, 0x1a);
 constexpr lv_color_t depo_panel = LV_COLOR_MAKE(0x0b, 0x24, 0x2c);
+constexpr lv_color_t enchant_muted = LV_COLOR_MAKE(0xb7, 0x9a, 0xd4);
+constexpr lv_color_t enchant_accent = LV_COLOR_MAKE(0xc5, 0x72, 0xff);
+constexpr lv_color_t enchant_dim = LV_COLOR_MAKE(0x54, 0x2b, 0x70);
+constexpr lv_color_t enchant_background = LV_COLOR_MAKE(0x12, 0x09, 0x18);
+constexpr lv_color_t enchant_panel = LV_COLOR_MAKE(0x26, 0x13, 0x31);
 constexpr lv_color_t good = LV_COLOR_MAKE(0x52, 0xe0, 0x8b);
 constexpr lv_color_t warning = LV_COLOR_MAKE(0xff, 0xbc, 0x52);
 constexpr lv_color_t danger = LV_COLOR_MAKE(0xff, 0x62, 0x62);
@@ -64,10 +70,16 @@ lv_obj_t *mine_resource_value = nullptr;
 lv_obj_t *mine_resource_secondary = nullptr;
 lv_obj_t *mine_session_remaining = nullptr;
 lv_obj_t *settings_overlay = nullptr;
+lv_obj_t *notification_overlay = nullptr;
+lv_obj_t *enchantment_buttons[4]{};
+lv_obj_t *enchantment_titles[4]{};
+lv_obj_t *enchantment_prices[4]{};
 esp_lcd_touch_handle_t touch = nullptr;
 MineResourceKind displayed_mine_kind = MineResourceKind::silver;
 MineResourceKind pending_mine_kind = MineResourceKind::silver;
 bool mine_kind_selection_pending = false;
+EnchantmentKind pending_enchantment_kind = EnchantmentKind::strength;
+bool enchantment_selection_pending = false;
 bool card_present = false;
 int64_t last_tick_us = 0;
 
@@ -133,7 +145,7 @@ const char *mine_kind_name(MineResourceKind kind) {
     switch (kind) {
         case MineResourceKind::provisions: return "ZASOBY";
         case MineResourceKind::silver: return "STRIBRO";
-        case MineResourceKind::stone: return "KAMEN";
+        case MineResourceKind::hide: return "KUZE";
         case MineResourceKind::lumber: return "DREVO";
     }
     return "---";
@@ -143,7 +155,7 @@ const char *mine_kind_subtitle(MineResourceKind kind) {
     switch (kind) {
         case MineResourceKind::provisions: return "ZDROJ ZASOB";
         case MineResourceKind::silver: return "STRIBRNY DUL";
-        case MineResourceKind::stone: return "KAMENOLOM";
+        case MineResourceKind::hide: return "KOZELUZNA";
         case MineResourceKind::lumber: return "DREVORUBECKY TABOR";
     }
     return "TEZEBNI STANICE";
@@ -166,6 +178,33 @@ void mine_kind_clicked(lv_event_t *event) {
 
 void close_settings_clicked(lv_event_t *) {
     close_settings();
+}
+
+void enchantment_clicked(lv_event_t *event) {
+    if (enchantment_selection_pending) return;
+    pending_enchantment_kind = static_cast<EnchantmentKind>(
+        reinterpret_cast<uintptr_t>(lv_event_get_user_data(event)));
+    enchantment_selection_pending = true;
+}
+
+void create_enchantment_button(lv_obj_t *screen, int index, int x, int y) {
+    lv_obj_t *button = lv_button_create(screen);
+    enchantment_buttons[index] = button;
+    lv_obj_set_pos(button, x, y);
+    lv_obj_set_size(button, 144, 55);
+    lv_obj_set_style_radius(button, 10, 0);
+    lv_obj_set_style_bg_color(button, enchant_panel, 0);
+    lv_obj_set_style_border_width(button, 1, 0);
+    lv_obj_set_style_border_color(button, enchant_dim, 0);
+    enchantment_titles[index] = label(button, "---", 8, 7, white);
+    lv_obj_set_width(enchantment_titles[index], 128);
+    lv_label_set_long_mode(enchantment_titles[index], LV_LABEL_LONG_DOT);
+    enchantment_prices[index] = label(button, "PRILOZTE KARTU", 8, 29, enchant_muted);
+    lv_obj_set_width(enchantment_prices[index], 128);
+    lv_label_set_long_mode(enchantment_prices[index], LV_LABEL_LONG_DOT);
+    lv_obj_add_state(button, LV_STATE_DISABLED);
+    lv_obj_add_event_cb(button, enchantment_clicked, LV_EVENT_CLICKED,
+                        reinterpret_cast<void *>(static_cast<uintptr_t>(index)));
 }
 
 lv_obj_t *settings_button(lv_obj_t *parent, const char *text, int x, int y,
@@ -202,8 +241,8 @@ void open_settings(lv_event_t *) {
                     MineResourceKind::provisions);
     settings_button(settings_overlay, mine_kind_name(MineResourceKind::silver), 164, 62,
                     MineResourceKind::silver);
-    settings_button(settings_overlay, mine_kind_name(MineResourceKind::stone), 12, 119,
-                    MineResourceKind::stone);
+    settings_button(settings_overlay, mine_kind_name(MineResourceKind::hide), 12, 119,
+                    MineResourceKind::hide);
     settings_button(settings_overlay, mine_kind_name(MineResourceKind::lumber), 164, 119,
                     MineResourceKind::lumber);
 
@@ -301,8 +340,10 @@ void create_mine_symbol(lv_obj_t *hero) {
 
 void create_layout(lv_obj_t *screen, uint8_t reader_version, bool reader_online) {
     const bool mine = active_role == DisplayRole::mine;
-    const lv_color_t muted = mine ? mine_muted : depo_muted;
-    const lv_color_t background = mine ? mine_background : depo_background;
+    const bool enchanter = active_role == DisplayRole::enchanter;
+    const bool initializer = active_role == DisplayRole::initializer;
+    const lv_color_t muted = mine ? mine_muted : enchanter ? enchant_muted : depo_muted;
+    const lv_color_t background = mine ? mine_background : enchanter ? enchant_background : depo_background;
     const lv_color_t panel_color = mine ? mine_panel : depo_panel;
 
     lv_obj_set_style_bg_color(screen, background, 0);
@@ -310,14 +351,32 @@ void create_layout(lv_obj_t *screen, uint8_t reader_version, bool reader_online)
     lv_obj_set_style_pad_all(screen, 0, 0);
     top_accent = block(screen, 0, 0, width, 4, accent);
 
-    title_value = label(screen, mine ? "DUL" : "SKLAD", 16, 10, white);
+    title_value = label(screen, mine ? "DUL" : enchanter ? "OCAROVANI" : initializer ? "KARTY" : "SKLAD", 16, 10, white);
     lv_obj_set_style_text_font(title_value, &lv_font_montserrat_20, 0);
-    subtitle_value = label(screen, mine ? "TEZEBNI STANICE" : "PRIJEM SUROVIN", 16, 34, muted);
+    subtitle_value = label(screen, mine ? "TEZEBNI STANICE" : enchanter ? "VYLEPSENI KARTY"
+        : initializer ? "INICIALIZACE" : "PRIJEM SUROVIN", 16, 34, muted);
 
     reader_badge = badge(screen, 224, 13, 80, 27, reader_online ? good : danger);
     char reader[24];
     snprintf(reader, sizeof(reader), "RFID %s %02X", reader_online ? "OK" : "CHY", reader_version);
     center_label(reader_badge, &reader_label, reader, reader_online ? good : danger);
+
+    if (enchanter) {
+        state_value = label(screen, "PRIPRAVENO", 16, 57, white);
+        lv_obj_set_style_text_font(state_value, &lv_font_montserrat_20, 0);
+        lv_obj_set_width(state_value, 178);
+        lv_label_set_long_mode(state_value, LV_LABEL_LONG_DOT);
+        card_badge = badge(screen, 211, 57, 93, 25, warning);
+        center_label(card_badge, &card_label, "BEZ KARTY", warning);
+        detail_value = label(screen, "PRILOZTE KARTU HRACE", 16, 82, muted);
+        lv_obj_set_width(detail_value, 288);
+        lv_label_set_long_mode(detail_value, LV_LABEL_LONG_DOT);
+        create_enchantment_button(screen, 0, 12, 104);
+        create_enchantment_button(screen, 1, 164, 104);
+        create_enchantment_button(screen, 2, 12, 165);
+        create_enchantment_button(screen, 3, 164, 165);
+        return;
+    }
 
     lv_obj_t *hero = block(screen, 12, mine ? 50 : 56, 296, mine ? 148 : 116, panel_color, 13);
     lv_obj_set_style_border_width(hero, 1, 0);
@@ -379,7 +438,8 @@ void create_layout(lv_obj_t *screen, uint8_t reader_version, bool reader_online)
         lv_label_set_long_mode(uid_value, LV_LABEL_LONG_DOT);
     }
 
-    label(screen, mine ? "TEZEBNI CYKLUS" : "PRENOS", 16, mine ? 202 : 180, muted);
+    label(screen, mine ? "TEZEBNI CYKLUS" : initializer ? "FORMATOVANI" : "PRENOS",
+          16, mine ? 202 : 180, muted);
     if (mine) {
         mine_session_remaining = label(screen, "ZBYVA --:--", 151, 202, muted);
         lv_obj_set_width(mine_session_remaining, 106);
@@ -400,14 +460,17 @@ void create_layout(lv_obj_t *screen, uint8_t reader_version, bool reader_online)
     lv_obj_set_style_bg_opa(progress_bar, LV_OPA_60, LV_PART_MAIN);
     lv_obj_set_style_bg_color(progress_bar, accent, LV_PART_INDICATOR);
 
-    if (!mine) label(screen, "KARTA  >  PRENOS  >  SKLAD", 16, 218, muted);
+    if (!mine) label(screen, initializer ? "UID  >  FORMAT  >  HRAC" : "KARTA  >  PRENOS  >  SKLAD",
+                     16, 218, muted);
 }
 }  // namespace
 
 void status_display_init(DisplayRole role, uint8_t reader_version, bool reader_online) {
     active_role = role;
-    accent = role == DisplayRole::mine ? mine_accent : depo_accent;
-    dim = role == DisplayRole::mine ? mine_dim : depo_dim;
+    accent = role == DisplayRole::mine ? mine_accent
+        : role == DisplayRole::enchanter ? enchant_accent : depo_accent;
+    dim = role == DisplayRole::mine ? mine_dim
+        : role == DisplayRole::enchanter ? enchant_dim : depo_dim;
 
     gpio_config_t backlight{};
     backlight.pin_bit_mask = 1ULL << board::display_backlight;
@@ -461,7 +524,7 @@ void status_display_init(DisplayRole role, uint8_t reader_version, bool reader_o
     ESP_ERROR_CHECK(esp_lcd_panel_io_register_event_callbacks(io, &callbacks, display));
 
     create_layout(lv_screen_active(), reader_version, reader_online);
-    if (role == DisplayRole::mine) init_touch();
+    if (role == DisplayRole::mine || role == DisplayRole::enchanter) init_touch();
     last_tick_us = esp_timer_get_time();
     lv_timer_handler();
     gpio_set_level(board::display_backlight, 1);
@@ -533,6 +596,54 @@ void status_display_set_team(const char *team_id, uint32_t rgb) {
     lv_obj_set_style_bg_color(progress_bar, accent, LV_PART_INDICATOR);
 }
 
+uint32_t status_display_show_notification(const char *title, const char *detail) {
+    constexpr uint32_t minimum_duration_ms = 10'000;
+    if (!display || active_role != DisplayRole::depo) return minimum_duration_ms;
+    if (notification_overlay) lv_obj_delete(notification_overlay);
+    notification_overlay = block(lv_screen_active(), 8, 8, 304, 224, depo_panel, 14);
+    lv_obj_set_style_border_width(notification_overlay, 3, 0);
+    lv_obj_set_style_border_color(notification_overlay, accent, 0);
+    lv_obj_t *heading = label(notification_overlay, title, 16, 14, accent);
+    lv_obj_set_width(heading, 272);
+    lv_obj_set_style_text_font(heading, &lv_font_montserrat_20, 0);
+    lv_obj_set_style_text_align(heading, LV_TEXT_ALIGN_CENTER, 0);
+    lv_label_set_long_mode(heading, LV_LABEL_LONG_DOT);
+    lv_obj_set_height(heading, 48);
+    lv_obj_t *message = label(notification_overlay, detail, 16, 68, white);
+    lv_obj_set_width(message, 272);
+    lv_obj_set_height(message, 112);
+    lv_label_set_long_mode(message, LV_LABEL_LONG_SCROLL);
+    lv_obj_set_style_text_align(message, LV_TEXT_ALIGN_LEFT, 0);
+    size_t estimated_lines = 1;
+    size_t line_columns = 0;
+    for (const char *cursor = detail; *cursor; ++cursor) {
+        if (*cursor == '\n') {
+            ++estimated_lines;
+            line_columns = 0;
+        } else if (++line_columns >= 34) {
+            ++estimated_lines;
+            line_columns = 0;
+        }
+    }
+    constexpr size_t visible_lines = 7;
+    const uint32_t scroll_duration_ms = estimated_lines > visible_lines
+        ? static_cast<uint32_t>(estimated_lines - visible_lines) * 1'200
+        : 0;
+    if (scroll_duration_ms)
+        lv_obj_set_style_anim_duration(message, scroll_duration_ms, LV_PART_MAIN);
+    lv_obj_t *footer = label(notification_overlay, "NOVE HLASENI", 16, 194, depo_muted);
+    lv_obj_set_width(footer, 272);
+    lv_obj_set_style_text_align(footer, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_move_foreground(notification_overlay);
+    return std::max(minimum_duration_ms, scroll_duration_ms + 2'000);
+}
+
+void status_display_clear_notification() {
+    if (!notification_overlay) return;
+    lv_obj_delete(notification_overlay);
+    notification_overlay = nullptr;
+}
+
 void status_display_set_mine_kind(MineResourceKind kind) {
     displayed_mine_kind = kind;
     if (display && active_role == DisplayRole::mine)
@@ -548,7 +659,7 @@ bool status_display_take_mine_kind_selection(MineResourceKind &kind) {
 
 void status_display_set_mine_contents(MineResourceKind kind,
                                       const std::array<uint8_t, 4> &stats,
-                                      const std::array<uint8_t, 7> &resources) {
+                                      const std::array<uint8_t, 4> &resources) {
     if (!display || active_role != DisplayRole::mine) return;
     for (size_t i = 0; i < stats.size(); ++i) {
         lv_label_set_text_fmt(mine_stat_values[i], "%03u", stats[i]);
@@ -562,17 +673,17 @@ void status_display_set_mine_contents(MineResourceKind kind,
         case MineResourceKind::silver:
             lv_label_set_text(detail_value, "STRIBRNY DUL");
             lv_label_set_text_fmt(mine_resource_value, "STRIBRO %03u", resources[1]);
-            lv_label_set_text_fmt(mine_resource_secondary, "ZLATO %03u", resources[2]);
+            lv_label_set_text(mine_resource_secondary, "");
             break;
-        case MineResourceKind::stone:
-            lv_label_set_text(detail_value, "KAMENOLOM");
-            lv_label_set_text_fmt(mine_resource_value, "KAMEN %03u", resources[3]);
-            lv_label_set_text_fmt(mine_resource_secondary, "OPRAC. %03u", resources[4]);
+        case MineResourceKind::hide:
+            lv_label_set_text(detail_value, "KOZELUZNA");
+            lv_label_set_text_fmt(mine_resource_value, "KUZE %03u", resources[2]);
+            lv_label_set_text(mine_resource_secondary, "");
             break;
         case MineResourceKind::lumber:
             lv_label_set_text(detail_value, "DREVORUBECKY TABOR");
-            lv_label_set_text_fmt(mine_resource_value, "DREVO %03u", resources[5]);
-            lv_label_set_text_fmt(mine_resource_secondary, "TVRDE %03u", resources[6]);
+            lv_label_set_text_fmt(mine_resource_value, "DREVO %03u", resources[3]);
+            lv_label_set_text(mine_resource_secondary, "");
             break;
     }
 }
@@ -582,6 +693,58 @@ void status_display_clear_mine_contents() {
     for (lv_obj_t *value : mine_stat_values) lv_label_set_text(value, "---");
     lv_label_set_text(mine_resource_value, "SUROVINA ---");
     lv_label_set_text(mine_resource_secondary, "");
+}
+
+void status_display_set_enchantment_contents(
+    const std::array<EnchantmentOffer, 4> &offers,
+    const std::array<uint8_t, 4> &resources) {
+    if (!display || active_role != DisplayRole::enchanter) return;
+    static constexpr const char *stat_names[] = {"SILA", "INTELIGENCE", "OBRATNOST", "STASTI"};
+    static constexpr const char *resource_names[] = {"ZAS", "STR", "KUZ", "DRE"};
+    for (size_t index = 0; index < offers.size(); ++index) {
+        const auto &offer = offers[index];
+        lv_label_set_text_fmt(enchantment_titles[index], "%s %03u > %03u",
+                              stat_names[index], offer.current_level, offer.next_level);
+        if (offer.maxed) {
+            lv_label_set_text(enchantment_prices[index], "MAXIMUM");
+        } else if (offer.cost == 0) {
+            lv_label_set_text(enchantment_prices[index], "NULOVA KAPACITA");
+        } else {
+            lv_label_set_text_fmt(enchantment_prices[index], "%u %s  NA KARTE %u",
+                                  offer.cost, resource_names[offer.resource_index],
+                                  resources[offer.resource_index]);
+        }
+        if (offer.affordable) {
+            lv_obj_remove_state(enchantment_buttons[index], LV_STATE_DISABLED);
+            lv_obj_set_style_bg_color(enchantment_buttons[index], enchant_dim, 0);
+            lv_obj_set_style_border_color(enchantment_buttons[index], enchant_accent, 0);
+            lv_obj_set_style_text_color(enchantment_prices[index], enchant_accent, 0);
+        } else {
+            lv_obj_add_state(enchantment_buttons[index], LV_STATE_DISABLED);
+            lv_obj_set_style_bg_color(enchantment_buttons[index], enchant_panel, 0);
+            lv_obj_set_style_border_color(enchantment_buttons[index], enchant_dim, 0);
+            lv_obj_set_style_text_color(enchantment_prices[index], enchant_muted, 0);
+        }
+    }
+}
+
+void status_display_clear_enchantment_contents() {
+    if (!display || active_role != DisplayRole::enchanter) return;
+    enchantment_selection_pending = false;
+    for (size_t index = 0; index < 4; ++index) {
+        lv_label_set_text(enchantment_titles[index], "---");
+        lv_label_set_text(enchantment_prices[index], "PRILOZTE KARTU");
+        lv_obj_add_state(enchantment_buttons[index], LV_STATE_DISABLED);
+        lv_obj_set_style_bg_color(enchantment_buttons[index], enchant_panel, 0);
+        lv_obj_set_style_border_color(enchantment_buttons[index], enchant_dim, 0);
+    }
+}
+
+bool status_display_take_enchantment_selection(EnchantmentKind &kind) {
+    if (!enchantment_selection_pending) return false;
+    kind = pending_enchantment_kind;
+    enchantment_selection_pending = false;
+    return true;
 }
 
 void status_display_tick() {
