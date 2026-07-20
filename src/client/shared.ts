@@ -13,9 +13,8 @@ export function realSecondsCs(simMinutes:number,ticksPerSecond:number):string {
 }
 
 export const phaseCs = (phase: string) => ({draft:"příprava",running:"hra běží",paused:"pozastaveno",ended:"ukončeno",revealed:"výsledky odhaleny"}[phase] ?? phase);
-export const unitTypeCs = (type: string) => ({scout:"průzkumník",patrol:"patrola",builder:"stavební četa"}[type] ?? type);
-export const unitStatusCs = (status: string) => ({available:"volná",mission:"na výpravě",recruiting:"ve výcviku"}[status] ?? status);
-export const missionTypeCs = (type: string) => ({scout:"průzkum",patrol:"patrola",construction:"stavba",bait:"návnada",transfer:"přesun"}[type] ?? type);
+export const unitTypeCs=(type:string)=>({scout:"průzkumník",patrol:"patrola"}[type]??type);
+export const missionTypeCs=(type:string)=>({scout:"průzkum",patrol:"patrola"}[type]??type);
 
 export interface MapRoute {
   id:string;
@@ -191,7 +190,6 @@ export function missionProgress(mission:Mission,simMinute:number):number {
 }
 
 function missionTarget(mission:Mission):string {
-  if (mission.destinationStationId) return mission.destinationStationId;
   const stationary=mission.segments.find(segment=>segment.mode==="site"||segment.mode==="build");
   if (stationary) return stationary.toNodeId;
   if (mission.routeNodeIds[0]===mission.routeNodeIds.at(-1)&&mission.routeNodeIds.length>2) return `${mission.routeNodeIds.length-2} mezilehlých bodů`;

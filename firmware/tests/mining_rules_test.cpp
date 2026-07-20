@@ -9,15 +9,27 @@ int main() {
     assert(minimum.tick_interval_ms == 8'000);
     assert(minimum.session_duration_ms == 30'000);
     assert(minimum.recovery_duration_ms == 120'000);
-    assert(minimum.success_per_10000 == 2'000);
+    assert(minimum.success_per_10000 == 3'000);
     assert(minimum.carry_capacity == 0);
 
     const auto maximum = recon::mining_parameters(recon::mining_stats({255, 255, 255, 255}));
-    assert(maximum.tick_interval_ms == 8'000);
+    assert(maximum.tick_interval_ms == 3'000);
     assert(maximum.session_duration_ms == 120'000);
     assert(maximum.recovery_duration_ms == 30'000);
     assert(maximum.success_per_10000 == 8'000);
     assert(maximum.carry_capacity == 255);
+
+    const auto first_upgrade = recon::mining_parameters(recon::mining_stats({2, 2, 2, 2}));
+    assert(first_upgrade.tick_interval_ms == 7'000);
+    assert(first_upgrade.session_duration_ms == 35'000);
+    assert(first_upgrade.recovery_duration_ms == 110'000);
+    assert(first_upgrade.success_per_10000 == 4'000);
+    assert(first_upgrade.carry_capacity == 2);
+
+    const auto gameplay_caps = recon::mining_parameters(recon::mining_stats({20, 20, 20, 20}));
+    assert(gameplay_caps.session_duration_ms == 120'000);
+    assert(gameplay_caps.recovery_duration_ms == 30'000);
+    assert(gameplay_caps.success_per_10000 == 8'000);
 
     const auto individual = recon::mining_parameters(recon::mining_stats({255, 0, 0, 0}));
     assert(individual.tick_interval_ms == minimum.tick_interval_ms);
@@ -27,7 +39,7 @@ int main() {
     assert(individual.carry_capacity == 255);
 
     const auto intelligence_only = recon::mining_parameters(recon::mining_stats({0, 255, 0, 0}));
-    assert(intelligence_only.tick_interval_ms == minimum.tick_interval_ms);
+    assert(intelligence_only.tick_interval_ms == 3'000);
     assert(intelligence_only.session_duration_ms == minimum.session_duration_ms);
     assert(intelligence_only.recovery_duration_ms == minimum.recovery_duration_ms);
     assert(intelligence_only.success_per_10000 == minimum.success_per_10000);

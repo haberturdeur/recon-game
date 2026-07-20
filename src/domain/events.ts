@@ -62,14 +62,12 @@ export function applyEvent(current: MatchState | undefined, event: DomainEvent):
     case "match.economyConfigured": {
       const payload = event.payload as {
         economy: GameConfig["economy"];
-        patrolTravelProvisionsPerKm: Record<string, number>;
-        scoutTravelProvisionsPerKm: Record<string, number>;
-        builderTravelProvisionsPerKm: number;
+        patrolTravelProvisionsPerKm:number;
+        scoutTravelProvisionsPerKm:number;
       };
       state.config.economy = normalizeEconomyConfig(structuredClone(payload.economy));
-      for (const [tierId, rate] of Object.entries(payload.patrolTravelProvisionsPerKm)) if (state.config.patrolTiers[tierId]) state.config.patrolTiers[tierId]!.travelCostPerKm = rate;
-      for (const [tierId, rate] of Object.entries(payload.scoutTravelProvisionsPerKm)) if (state.config.scoutTiers[tierId]) state.config.scoutTiers[tierId]!.travelCostPerKm = rate;
-      state.config.builderTravelCostPerKm = payload.builderTravelProvisionsPerKm;
+      state.config.patrolTravelCostPerKm=payload.patrolTravelProvisionsPerKm;
+      state.config.scoutTravelCostPerKm=payload.scoutTravelProvisionsPerKm;
       break;
     }
     case "match.started": state.phase = "running"; break;
@@ -78,26 +76,20 @@ export function applyEvent(current: MatchState | undefined, event: DomainEvent):
     case "match.ended": state.phase = "ended"; break;
     case "match.revealed": state.phase = "revealed"; break;
     case "mission.dispatched": {
-      const payload = event.payload as { mission: Mission; resourceSpend?: Parameters<typeof spendResources>[1];withdrawal?:ResourceWithdrawal };
+      const payload = event.payload as {mission:Mission;unit:Unit;resourceSpend?:Parameters<typeof spendResources>[1];withdrawal?:ResourceWithdrawal};
       if (payload.resourceSpend) spendResources(resourceStorageForTeam(state,payload.mission.teamId), payload.resourceSpend);
       if (payload.withdrawal) state.resourceWithdrawals.push(structuredClone(payload.withdrawal));
       const mission = structuredClone(payload.mission);
       state.missions.push(mission);
-      const unit = state.units.find((candidate) => candidate.id === mission.unitId);
-      if (unit) unit.status = "mission";
+      state.units.push(structuredClone(payload.unit));
       break;
     }
     case "mission.completed": {
-      const payload = event.payload as { missionId: string; destinationStationId?: string };
+      const payload = event.payload as {missionId:string};
       const mission = state.missions.find((candidate) => candidate.id === payload.missionId);
       if (mission) {
         mission.status = "completed";
-        const unit = state.units.find((candidate) => candidate.id === mission.unitId);
-        if (unit) {
-          unit.status = "available";
-          unit.availableAtMinute = event.simMinute;
-          if (payload.destinationStationId) unit.stationId = payload.destinationStationId;
-        }
+        state.units=state.units.filter(candidate=>candidate.id!==mission.unitId);
       }
       break;
     }
@@ -106,13 +98,18 @@ export function applyEvent(current: MatchState | undefined, event: DomainEvent):
       const mission = state.missions.find((candidate) => candidate.id === missionId);
       if (mission) {
         mission.status = "cancelled";
-        const unit = state.units.find((candidate) => candidate.id === mission.unitId);
-        if (unit) unit.status = "available";
+        state.units=state.units.filter(candidate=>candidate.id!==mission.unitId);
       }
       break;
     }
-    case "outpost.activated": state.stations.push(structuredClone((event.payload as { station: Station }).station)); break;
-    case "bait.activated": state.baits.push(structuredClone((event.payload as {bait:Bait}).bait)); break;
+    case "outpost.built": {
+      const payload=event.payload as {station:Station;resourceSpend?:Parameters<typeof spendResources>[1];withdrawal?:ResourceWithdrawal};
+      if (payload.resourceSpend) spendResources(resourceStorageForTeam(state,payload.station.teamId),payload.resourceSpend);
+      if (payload.withdrawal) state.resourceWithdrawals.push(structuredClone(payload.withdrawal));
+      state.stations.push(structuredClone(payload.station));
+      break;
+    }
+    case "bait.built": state.baits.push(structuredClone((event.payload as {bait:Bait}).bait)); break;
     case "bait.assigned": {
       const payload=event.payload as {baitId:string;journey:CompactBanditJourney};
       const journey=expandedBandit(state,payload.journey);
@@ -149,19 +146,6 @@ export function applyEvent(current: MatchState | undefined, event: DomainEvent):
       state.resourceWithdrawals=state.resourceWithdrawals.filter(candidate=>candidate.id!==payload.withdrawalId);
       state.resourceChestByTeam[payload.teamId]={depoId:payload.depoId,revision:payload.revision,resources:normalizeResourceState(payload.resources)};
       applyChestBalance(state,payload.teamId,payload.resources);
-      break;
-    }
-    case "unit.recruitmentStarted": {
-      const payload = event.payload as { unit: Unit; resourceSpend?: Parameters<typeof spendResources>[1];withdrawal?:ResourceWithdrawal };
-      if (payload.resourceSpend) spendResources(resourceStorageForTeam(state,payload.unit.teamId), payload.resourceSpend);
-      if (payload.withdrawal) state.resourceWithdrawals.push(structuredClone(payload.withdrawal));
-      state.units.push(structuredClone(payload.unit));
-      break;
-    }
-    case "unit.recruited": {
-      const { unitId } = event.payload as { unitId: string };
-      const unit = state.units.find((candidate) => candidate.id === unitId);
-      if (unit) unit.status = "available";
       break;
     }
     case "bandit.journeyStarted": {

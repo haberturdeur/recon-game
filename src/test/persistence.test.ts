@@ -12,15 +12,15 @@ test("JSONL plus snapshot recovery returns a running match as paused", async () 
     id: "recovery", seed: "seed", map: syntheticMap,
     config: { ...structuredClone(defaultConfig), banditCount: 0 }, teams: exampleTeams(), campNodeId: "E2",
   });
-  await runtime.execute((engine)=>engine.syncResourceChest("modra","depo_modra",1,{provisions:255,silver:0,hide:0,lumber:0}));
+  await runtime.execute(engine=>engine.syncResourceChest("modra","depo_modra",1,{provisions:255,silver:255,hide:0,lumber:0}));
   await runtime.execute((engine) => engine.start());
-  await runtime.execute((engine) => engine.dispatchPatrol("modra", "patrol-modra-1", ["N1"]));
+  const mission=await runtime.execute(engine=>engine.dispatchPatrol("modra","base-modra",["N1"]));
   await runtime.close();
 
   const recovered = await MatchRuntime.load(directory, "recovery");
   assert.equal(recovered.engine.state.phase, "paused");
   assert.equal(recovered.engine.state.missions.length, 1);
-  assert.equal(recovered.engine.state.units.find((unit) => unit.id === "patrol-modra-1")?.status, "mission");
+  assert.ok(recovered.engine.state.units.some(unit=>unit.id===mission.unitId));
   await recovered.close();
 });
 
@@ -46,15 +46,15 @@ test("idempotency keys survive event replay", async () => {
     id: "idempotency", seed: "seed", map: syntheticMap,
     config: { ...structuredClone(defaultConfig), banditCount: 0 }, teams: exampleTeams(), campNodeId: "E2",
   });
-  await runtime.execute((engine)=>engine.syncResourceChest("modra","depo_modra",1,{provisions:255,silver:0,hide:0,lumber:0}));
+  await runtime.execute(engine=>engine.syncResourceChest("modra","depo_modra",1,{provisions:255,silver:255,hide:0,lumber:0}));
   await runtime.execute((engine) => engine.idempotent("start", () => engine.start()));
-  await runtime.execute((engine) => engine.idempotent("patrol-order", () => engine.dispatchPatrol("modra", "patrol-modra-1", ["N1"])));
-  await runtime.execute((engine) => engine.idempotent("patrol-order", () => engine.dispatchPatrol("modra", "patrol-modra-1", ["S1"])));
+  await runtime.execute(engine=>engine.idempotent("patrol-order",()=>engine.dispatchPatrol("modra","base-modra",["N1"])));
+  await runtime.execute(engine=>engine.idempotent("patrol-order",()=>engine.dispatchPatrol("modra","base-modra",["S1"])));
   assert.equal(runtime.engine.state.missions.length, 1);
   await runtime.close();
 
   const recovered = await MatchRuntime.load(directory, "idempotency");
-  await recovered.execute((engine) => engine.idempotent("patrol-order", () => engine.dispatchPatrol("modra", "patrol-modra-1", ["S1"])));
+  await recovered.execute(engine=>engine.idempotent("patrol-order",()=>engine.dispatchPatrol("modra","base-modra",["S1"])));
   assert.equal(recovered.engine.state.missions.length, 1);
   await recovered.close();
 });

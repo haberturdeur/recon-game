@@ -29,6 +29,7 @@ void status_display_set_detail(const char *detail);
 void status_display_set_progress(int percent);
 void status_display_set_session_remaining(int remaining_seconds);
 void status_display_set_team(const char *team_id, uint32_t rgb);
+void status_display_set_depo_storage(const std::array<uint32_t, 4> &resources);
 // Returns how long the popup needs to remain visible so a scrolling body can
 // reach its final line. The caller should not acknowledge it before then.
 uint32_t status_display_show_notification(const char *title, const char *detail);

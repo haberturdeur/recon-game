@@ -164,6 +164,15 @@ void send_hello() {
                   static_cast<unsigned long>(chest.resources[3]));
 }
 
+void send_adjusted() {
+    protocol_send("ADJUSTED %lu %lu %lu %lu %lu",
+                  static_cast<unsigned long>(chest.revision),
+                  static_cast<unsigned long>(chest.resources[0]),
+                  static_cast<unsigned long>(chest.resources[1]),
+                  static_cast<unsigned long>(chest.resources[2]),
+                  static_cast<unsigned long>(chest.resources[3]));
+}
+
 void send_withdrawn(const char *withdrawal_id) {
     protocol_send("WITHDRAWN %s %lu %lu %lu %lu %lu", withdrawal_id,
                   static_cast<unsigned long>(chest.revision),
@@ -192,6 +201,7 @@ void apply_server_withdrawal(const char *withdrawal_id, const std::array<uint32_
     chest.server_withdrawal_cursor =
         (chest.server_withdrawal_cursor + 1) % chest.server_withdrawals.size();
     save_chest();
+    recon::status_display_set_depo_storage(chest.resources);
     send_withdrawn(withdrawal_id);
     recon::status_display_set_state("VYDEJ SERVERU");
     recon::status_display_set_detail("SUROVINY ODECTENY");
@@ -253,6 +263,30 @@ void handle_protocol_line(const char *line) {
             amounts[index] = static_cast<uint32_t>(parsed[index]);
         }
         apply_server_withdrawal(first, amounts);
+        return;
+    }
+    if (!std::strcmp(command, "ADJUST")) {
+        std::array<long, 4> deltas{};
+        if (std::sscanf(payload, "%19s %ld %ld %ld %ld", command,
+                        &deltas[0], &deltas[1], &deltas[2], &deltas[3]) != 5) return;
+        if (chest.pending_card_operation != 0) {
+            protocol_send("ADJUST_ERROR BUSY");
+            return;
+        }
+        std::array<uint32_t, 4> adjusted{};
+        for (size_t index = 0; index < adjusted.size(); ++index) {
+            const int64_t value = static_cast<int64_t>(chest.resources[index]) + deltas[index];
+            if (value < 0 || value > std::numeric_limits<uint32_t>::max()) {
+                protocol_send("ADJUST_ERROR RANGE");
+                return;
+            }
+            adjusted[index] = static_cast<uint32_t>(value);
+        }
+        chest.resources = adjusted;
+        ++chest.revision;
+        save_chest();
+        recon::status_display_set_depo_storage(chest.resources);
+        send_adjusted();
         return;
     }
     if (!std::strcmp(command, "NOTICE")) {
@@ -319,8 +353,8 @@ void finish_card_operation() {
     const uint8_t operation = chest.pending_card_operation;
     const auto transfer = chest.pending_card_transfer;
     clear_card_journal();
-    protocol_send(operation == 1 ? "CARD DEPOSITED %u" : "CARD WITHDRAWN %u",
-                  resource_total(transfer));
+    protocol_send("CARD %s %u %u %u %u", operation == 1 ? "DEPOSITED" : "WITHDRAWN",
+                  transfer[0], transfer[1], transfer[2], transfer[3]);
     recon::status_display_set_state(operation == 1 ? "VLOZENO" : "VYBRANO");
     recon::status_display_set_detail(operation == 1 ? "KARTA JE PRAZDNA" : "ODEBERTE KARTU");
     recon::status_display_set_progress(100);
@@ -351,6 +385,7 @@ void deposit_card(recon::RfidReader &reader, const std::string &uid,
         };
         chest.pending_card_after_signature = card_signature(uid, after);
         save_chest();
+        recon::status_display_set_depo_storage(chest.resources);
     }
     if (!commit_card(reader, uid, world, {})) {
         recon::status_display_set_state("CHYBA ZAPISU");
@@ -389,6 +424,7 @@ void withdraw_to_card(recon::RfidReader &reader, const std::string &uid,
         };
         chest.pending_card_after_signature = card_signature(uid, after);
         save_chest();
+        recon::status_display_set_depo_storage(chest.resources);
     }
     if (!commit_card(reader, uid, world, transfer)) {
         recon::status_display_set_state("CHYBA ZAPISU");
@@ -456,6 +492,7 @@ extern "C" void app_main() {
 
     recon::status_display_set_state(reader.healthy() ? "READY" : "CHYBA HW");
     recon::status_display_set_detail(reader.healthy() ? "PRILOZTE KARTU" : "MFRC522 NEODPOVIDA");
+    recon::status_display_set_depo_storage(chest.resources);
     send_hello();
 
     while (true) {

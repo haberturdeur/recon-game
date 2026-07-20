@@ -31,7 +31,7 @@ test("admin can start a fresh draft after ending a game without erasing its even
     assert.equal(runtime.engine.state.phase,"draft");
     assert.deepEqual(runtime.engine.state.teams.map(team=>team.id),exampleTeams().map(team=>team.id));
     assert.equal(runtime.engine.state.stations.length,exampleTeams().length);
-    assert.equal(runtime.engine.state.units.length,exampleTeams().length*3);
+    assert.equal(runtime.engine.state.units.length,0);
     assert.equal(runtime.engine.state.simMinute,runtime.engine.state.config.initialStoryMinute);
     assert.notEqual(runtime.engine.state.seed,"original-seed");
     assert.equal(runtime.engine.state.missions.length,0);

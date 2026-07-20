@@ -4,7 +4,6 @@ import type { GameConfig, RoadMap, UnitType } from "./types.js";
 export const defaultRoundTripRealMinutes:Record<UnitType|"bandit",number>={
   scout:3.5,
   patrol:4,
-  builder:5,
   bandit:6,
 };
 

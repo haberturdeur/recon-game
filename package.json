@@ -12,6 +12,9 @@
     "dev": "npm run build && node --watch dist/server/main.js",
     "map:generate": "npm run build && node dist/tools/generate-map.js",
     "map:import": "npm run build && node dist/tools/import-osm.js",
+    "prototype:mining": "npm run build && node dist/prototypes/mining-flow/cli.js",
+    "prototype:economy": "npm run build && node dist/prototypes/mining-flow/economy-cli.js",
+    "prototype:tuning": "npm run build && node dist/prototypes/mining-flow/tuning-cli.js",
     "start": "node dist/server/main.js",
     "test": "npm run build && node --test dist/test/**/*.test.js"
   },

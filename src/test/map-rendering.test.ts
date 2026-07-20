@@ -15,9 +15,9 @@ test("omniscient map renders active mission units at interpolated positions", as
     teams: exampleTeams(),
     campNodeId: "E2",
   }, async () => undefined);
-  await engine.syncResourceChest("modra","depo_modra",1,{provisions:255,silver:0,hide:0,lumber:0});
+  await engine.syncResourceChest("modra","depo_modra",1,{provisions:255,silver:255,hide:0,lumber:0});
   await engine.start();
-  const mission=await engine.dispatchScout("modra", "scout-modra-1", "N1", 0);
+  const mission=await engine.dispatchScout("modra","base-modra","N1",0);
   await engine.tick((mission.endsAtMinute-engine.state.simMinute)/4);
 
   const svg = mapSvg({

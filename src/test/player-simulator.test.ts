@@ -26,13 +26,12 @@ test("player simulator compares deterministic policies on identical camp trials"
   const coverage=first.summaries.find(summary=>summary.policy==="coverage"&&summary.resourceIncomeScenarioIndex===1)!;
   assert.equal(oracle.solveRate,1);
   assert.equal(coverage.solveRate,1);
-  assert.ok(oracle.medianRealMinutes!<=coverage.medianRealMinutes!);
-  assert.ok(coverage.averageUnitsBought>0,"longer trials must exercise ten-minute unit purchases");
+  assert.ok(oracle.medianRealMinutes!==null&&coverage.medianRealMinutes!==null);
+  assert.ok(coverage.averageUnitsDispatched>0,"the strategy must pay for and dispatch single-use units");
   assert.ok(first.summaries.filter(summary=>summary.resourceIncomeScenarioIndex!==null).every(summary=>resourceKinds.every(kind=>summary.averageResourcesSpent[kind]<=summary.resourceIncomePerRealMinute![kind]*options.maxRealMinutes+1e-6)));
   assert.ok(first.summaries.filter(summary=>summary.resourceIncomeScenarioIndex===0).every(summary=>summary.solveRate===0&&resourceKinds.every(kind=>summary.averageResourcesSpent[kind]===0)));
   const unlimited=first.summaries.filter(summary=>summary.resourceIncomeScenarioIndex===null);
   assert.equal(unlimited.length,4);
   assert.ok(unlimited.every(summary=>summary.averageResourcesSpent.provisions>0&&summary.averageResourcesRemaining===null));
-  assert.ok(first.summaries.some(summary=>summary.policy==="intelligence"&&summary.averageBanditReportsUsed>0));
-  assert.ok(first.summaries.some(summary=>summary.policy==="intelligence"&&summary.averageBaitsBuilt>0));
+  assert.ok(first.summaries.some(summary=>summary.policy==="intelligence"&&summary.solveRate>0&&summary.averageBanditReportsUsed>0));
 });

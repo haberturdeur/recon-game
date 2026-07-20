@@ -27,7 +27,7 @@ const range=(label:string,key:string,minimum:number,maximum:number,step:number,v
 
 app.innerHTML = `<div class="admin-shell">
 <div id="admin-map" class="admin-map"></div>
-<header class="admin-topbar"><button id="toggle-play-panels" class="panel-toggle secondary" aria-controls="admin-play-sidebar" aria-expanded="true" title="Skrýt nebo zobrazit ovládání hry">☰</button><h1>Správa průzkumné hry</h1><span id="phase" class="status"></span><strong id="story-time"></strong><button id="print-map" class="secondary" disabled title="Otevřít tisk mapy; v dialogu lze zvolit Uložit jako PDF">Tisk / PDF</button></header>
+<header class="admin-topbar"><button id="toggle-play-panels" class="panel-toggle secondary" aria-controls="admin-play-sidebar" aria-expanded="true" title="Skrýt nebo zobrazit ovládání hry">☰</button><h1>Správa průzkumné hry</h1><span id="phase" class="status"></span><strong id="story-time"></strong><button id="print-map" class="secondary" disabled title="Vytisknout mapu na jednu A4 nebo ji uložit jako PDF">Tisk / PDF</button><button id="print-map-tiled" class="secondary" disabled title="Vytisknout zvětšenou mapu na dvě A4 pro slepení">Tisk 2× A4</button></header>
 <button id="toggle-setup-panels" class="panel-toggle secondary admin-setup-toggle" aria-controls="admin-setup-sidebar" aria-expanded="true" title="Skrýt nebo zobrazit nastavení mapy">⚙</button>
 <div id="error" class="error admin-error"></div>
 <aside id="admin-play-sidebar" class="admin-sidebar admin-play-sidebar" aria-label="Ovládání a stav hry">
@@ -44,21 +44,17 @@ app.innerHTML = `<div class="admin-shell">
   <h3>Sklady týmů</h3><p class="muted compact">Stav hlásí fyzické DEPO. Server pouze rezervuje a požaduje výdej surovin při rozkazu.</p>
   <div id="team-resource-storage" class="depo-device-grid"></div>
   <div class="actions"><a class="button-link" href="/depo-mux" target="_blank" rel="noopener">Otevřít USB hub skladů</a></div>
-  <h3>Ceny náboru</h3><div class="speed-control-grid">
+  <h3>Cena jednorázové jednotky</h3><div class="speed-control-grid">
     <label>Průzkumník<input data-economy="scout-currency" type="number" min="0" step="1"></label>
     <label>Patrola<input data-economy="patrol-currency" type="number" min="0" step="1"></label>
-    <label>Stavební četa<input data-economy="builder-currency" type="number" min="0" step="1"></label>
   </div>
   <h3>Cena hlásky</h3><div class="speed-control-grid">
     <label>Kůže<input data-economy="tower-hide" type="number" min="0" step="1"></label>
     <label>Řezivo<input data-economy="tower-lumber" type="number" min="0" step="1"></label>
   </div>
   <h3>Zásoby na kilometr</h3><div class="speed-control-grid">
-    <label>Průzkumník — základní<input data-economy="scout-basic-travel" type="number" min="0" max="1000" step="0.01"></label>
-    <label>Průzkumník — pokročilý<input data-economy="scout-advanced-travel" type="number" min="0" max="1000" step="0.01"></label>
-    <label>Patrola — základní<input data-economy="patrol-basic-travel" type="number" min="0" max="1000" step="0.01"></label>
-    <label>Patrola — pokročilá<input data-economy="patrol-advanced-travel" type="number" min="0" max="1000" step="0.01"></label>
-    <label>Stavební četa<input data-economy="builder-travel" type="number" min="0" max="1000" step="0.01"></label>
+    <label>Průzkumník<input data-economy="scout-travel" type="number" min="0" max="1000" step="0.01"></label>
+    <label>Patrola<input data-economy="patrol-travel" type="number" min="0" max="1000" step="0.01"></label>
   </div>
   <p class="muted compact">Změny lze uložit i během rozehrané hry. Již potvrzené rozkazy si ponechají původní cenu.</p>
   <div class="actions"><button id="save-economy">Uložit ceny</button><span id="economy-status" class="muted"></span></div>
@@ -100,11 +96,10 @@ app.innerHTML = `<div class="admin-shell">
   <div class="actions"><button id="generate-map">Vygenerovat mapu</button><span id="generator-status" class="muted"></span></div>
 </div></details>
 <details class="admin-panel" id="movement-workshop"><summary>Rychlosti pohybu</summary><div class="admin-panel-content">
-  <p class="muted">Výchozí rychlosti se počítají z mapy tak, aby při 1 TPS trvala cesta ze středové základny k nejvzdálenějšímu bodu a zpět přibližně 3,5 min průzkumníkovi, 4 min patrole, 5 min stavební četě a 6 min banditům.</p>
+  <p class="muted">Výchozí rychlosti se počítají z mapy tak, aby při 1 TPS trvala cesta ze středové základny k nejvzdálenějšímu bodu a zpět přibližně 3,5 min průzkumníkovi, 4 min patrole a 6 min banditům.</p>
   <div class="speed-control-grid">
     <label>Průzkumník<input data-speed="scout" type="number" min="1" max="5000" step="0.1" value="1"> km / herní hodinu</label>
     <label>Patrola<input data-speed="patrol" type="number" min="1" max="5000" step="0.1" value="1"> km / herní hodinu</label>
-    <label>Stavební četa<input data-speed="builder" type="number" min="1" max="5000" step="0.1" value="1"> km / herní hodinu</label>
     <label>Bandité<input data-speed="bandit" type="number" min="1" max="5000" step="0.1" value="1"> km / herní hodinu</label>
   </div>
   <div id="speed-estimates"></div>
@@ -123,30 +118,72 @@ app.innerHTML = `<div class="admin-shell">
     <label>Kůže / min<input data-simulation-resource="hide" value="1, 3, 8" inputmode="numeric"></label>
     <label>Řezivo / min<input data-simulation-resource="lumber" value="1, 2, 6" inputmode="numeric"></label>
   </div>
-  <p class="muted compact">Tým začíná s prázdným skladem a získává všechny čtyři zdroje uvedenou rychlostí. Hodnoty v každém řádku oddělte čárkou; sloupce se spojí do scénářů a všechny řádky proto musí mít stejný počet hodnot. Výpravy, stavby i nábor platí skutečné ceny hry. Navíc se vždy spustí kontrola s neomezenými zdroji; každých 10 reálných minut se strategie může pokusit najmout další jednotku.</p>
+  <p class="muted compact">Tým začíná s prázdným skladem a získává všechny čtyři zdroje uvedenou rychlostí. Hodnoty v každém řádku oddělte čárkou; sloupce se spojí do scénářů a všechny řádky proto musí mít stejný počet hodnot. Každá výprava platí plnou cenu jednorázové jednotky i cesty a stavby platí skutečnou cenu hry. Navíc se vždy spustí kontrola s neomezenými zdroji.</p>
   <div class="actions"><button id="run-simulation" disabled>Spustit simulaci</button><span id="simulation-status" class="muted"></span></div>
   <div id="simulation-results"></div>
 </div></details>
 </aside>
 <small id="map-attribution" class="muted admin-attribution"></small>
-</div>`;
+<aside id="print-price-card" class="print-price-card" aria-label="Ceník"></aside>
+</div><div id="print-map-atlas" class="print-map-atlas" aria-hidden="true"></div>`;
 
 function showError(message: string) {
   document.querySelector<HTMLDivElement>("#error")!.textContent = message;
 }
 
 function updatePrintAvailability():void {
-  document.querySelector<HTMLButtonElement>("#print-map")!.disabled=!document.querySelector("#admin-map svg.map");
+  const disabled=!document.querySelector("#admin-map svg.map");
+  document.querySelector<HTMLButtonElement>("#print-map")!.disabled=disabled;
+  document.querySelector<HTMLButtonElement>("#print-map-tiled")!.disabled=disabled;
 }
 
-function printActiveMap():void {
+function printPriceMarkup(state:AdminLiveState):string {
+  const economy=state.config.economy;
+  const amount=(value:number|undefined,label:string)=>`${value??0} ${label}`;
+  return `<strong>Ceník</strong>`+
+    `<span>Průzkumník: ${amount(economy.unitCosts.scout.currency,"stříbra")} + ${amount(state.config.scoutTravelCostPerKm,"zásob/km")}</span>`+
+    `<span>Patrola: ${amount(economy.unitCosts.patrol.currency,"stříbra")} + ${amount(state.config.patrolTravelCostPerKm,"zásob/km")}</span>`+
+    `<span>Strážní věž: ${amount(economy.towerCost.hide,"kůží")} + ${amount(economy.towerCost.lumber,"řeziva")}</span>`+
+    `<span>Návnada: zdarma</span>`;
+}
+
+function printActiveMap(mode:"single"|"tiled"="single"):void {
   const svg=document.querySelector<SVGSVGElement>("#admin-map svg.map");
   if (!svg) return;
   const currentViewBox=svg.getAttribute("viewBox");
   const fullViewBox=svg.dataset.fullViewBox;
   if (fullViewBox) svg.setAttribute("viewBox",fullViewBox);
+  const atlas=document.querySelector<HTMLDivElement>("#print-map-atlas")!;
+  document.body.dataset.printMode=mode;
+  if (mode==="tiled"&&fullViewBox) {
+    const [x,y,width,height]=fullViewBox.split(/\s+/).map(Number) as [number,number,number,number];
+    const attribution=document.querySelector<HTMLElement>("#map-attribution")!;
+    for (let index=0;index<2;index++) {
+      const sheet=document.createElement("section");
+      sheet.className="print-map-sheet";
+      const tile=svg.cloneNode(true) as SVGSVGElement;
+      tile.setAttribute("viewBox",`${x+width*index/2} ${y} ${width/2} ${height}`);
+      tile.setAttribute("preserveAspectRatio",index===0?"xMaxYMid meet":"xMinYMid meet");
+      sheet.append(tile);
+      if (index===0&&last) {
+        const prices=document.createElement("aside");
+        prices.className="print-price-card";
+        prices.setAttribute("aria-label","Ceník");
+        prices.innerHTML=printPriceMarkup(last.state);
+        sheet.append(prices);
+      }
+      if (index===1) {
+        const printAttribution=attribution.cloneNode(true) as HTMLElement;
+        printAttribution.removeAttribute("id");
+        sheet.append(printAttribution);
+      }
+      atlas.append(sheet);
+    }
+  }
   const restore=()=>{
     if (currentViewBox===null) svg.removeAttribute("viewBox"); else svg.setAttribute("viewBox",currentViewBox);
+    atlas.replaceChildren();
+    delete document.body.dataset.printMode;
   };
   window.addEventListener("afterprint",restore,{once:true});
   window.print();
@@ -187,11 +224,10 @@ async function saveEconomy() {
     showError("");
     const data={
       requestId:createRequestId(),
-      recruitmentCosts:{scout:{currency:economyValue("scout-currency")},patrol:{currency:economyValue("patrol-currency")},builder:{currency:economyValue("builder-currency")}},
+      unitCosts:{scout:{currency:economyValue("scout-currency")},patrol:{currency:economyValue("patrol-currency")}},
       towerCost:{hide:economyValue("tower-hide"),lumber:economyValue("tower-lumber")},
-      scoutTravelProvisionsPerKm:{basic:economyValue("scout-basic-travel"),advanced:economyValue("scout-advanced-travel")},
-      patrolTravelProvisionsPerKm:{basic:economyValue("patrol-basic-travel"),advanced:economyValue("patrol-advanced-travel")},
-      builderTravelProvisionsPerKm:economyValue("builder-travel"),
+      scoutTravelProvisionsPerKm:economyValue("scout-travel"),
+      patrolTravelProvisionsPerKm:economyValue("patrol-travel"),
     };
     await api("/api/admin/config/economy",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(data)});
     document.querySelector("#economy-status")!.textContent="Ceny uloženy.";
@@ -218,8 +254,8 @@ function renderTeamResourceStorage(state:AdminLiveState):void {
 
 type GenerationSettings={seed:string;widthKm:number;heightKm:number;gridSize:number;poiCount:number;centerDensityBias:number;thirdConnectionRatio:number;loopRatio:number;lakeCount:number;mountainCount:number;forestCount:number;roadReuse:number;forestCost:number};
 type PreviewPayload={settings?:GenerationSettings;map:RoadMap;stats:{pois:number;nodes:number;roads:number;playable:boolean}};
-type SimulationSummary={policy:"oracle"|"random"|"coverage"|"intelligence";solved:number;trials:number;solveRate:number;medianRealMinutes:number|null;p90RealMinutes:number|null;fastestRealMinutes:number|null;slowestRealMinutes:number|null;averageUnitsBought:number;averageMissions:number;resourceIncomeScenarioIndex:number|null;resourceIncomePerRealMinute:ResourceStorage|null;averageResourcesSpent:ResourceStorage;averageResourcesRemaining:ResourceStorage|null;averageBanditReportsUsed:number;averageBaitsBuilt:number};
-type SimulationPayload={result:{campCandidates:number;trials:number;maxRealMinutes:number;purchaseIntervalRealMinutes:number;resourceIncomeScenarios:ResourceStorage[];unlimitedResourcesRun:true;summaries:SimulationSummary[]}};
+type SimulationSummary={policy:"oracle"|"random"|"coverage"|"intelligence";solved:number;trials:number;solveRate:number;medianRealMinutes:number|null;p90RealMinutes:number|null;fastestRealMinutes:number|null;slowestRealMinutes:number|null;averageUnitsDispatched:number;averageMissions:number;resourceIncomeScenarioIndex:number|null;resourceIncomePerRealMinute:ResourceStorage|null;averageResourcesSpent:ResourceStorage;averageResourcesRemaining:ResourceStorage|null;averageBanditReportsUsed:number;averageBaitsBuilt:number};
+type SimulationPayload={result:{campCandidates:number;trials:number;maxRealMinutes:number;resourceIncomeScenarios:ResourceStorage[];unlimitedResourcesRun:true;summaries:SimulationSummary[]}};
 
 function generationSettings():GenerationSettings {
   const value=(key:keyof Omit<GenerationSettings,"seed">)=>Number(document.querySelector<HTMLInputElement>(`[data-map-option=${key}]`)!.value);
@@ -244,14 +280,14 @@ function applyGenerationSettings(settings:GenerationSettings) {
 }
 
 function movementSpeeds() {
-  const value=(type:"scout"|"patrol"|"builder"|"bandit")=>Number(document.querySelector<HTMLInputElement>(`[data-speed=${type}]`)!.value);
-  return {scout:value("scout"),patrol:value("patrol"),builder:value("builder"),bandit:value("bandit")};
+  const value=(type:"scout"|"patrol"|"bandit")=>Number(document.querySelector<HTMLInputElement>(`[data-speed=${type}]`)!.value);
+  return {scout:value("scout"),patrol:value("patrol"),bandit:value("bandit")};
 }
 
 function renderSpeedEstimates() {
   if (!last) return;
   const map=previewMap??last.state.map; const roundTripKm=baseRoundTripKm(map); const speeds=movementSpeeds(); const tps=last.ticksPerSecond;
-  const labels={scout:"Průzkumník",patrol:"Patrola",builder:"Stavební četa",bandit:"Bandité"};
+  const labels={scout:"Průzkumník",patrol:"Patrola",bandit:"Bandité"};
   const rows=(Object.keys(speeds) as Array<keyof typeof speeds>).map(type=>{
     const gameMinutes=roundTripKm/speeds[type]*60; const realMinutes=roundTripKm/speeds[type]/tps; const requiredTps=roundTripKm/speeds[type]/5;
     return `<tr class="${realMinutes>5?"duration-warning":""}"><td>${labels[type]}</td><td>${speeds[type]} km/h</td><td>${realSecondsCs(gameMinutes,tps)}</td><td>${Math.max(.25,requiredTps).toFixed(1)} TPS</td></tr>`;
@@ -307,7 +343,7 @@ function renderSimulationResults(payload:SimulationPayload) {
     `Rozsah: ${simulationTime(summary.fastestRealMinutes)}–${simulationTime(summary.slowestRealMinutes)}`,
     `Průměrně utraceno: ${formatResources(summary.averageResourcesSpent)}`,
     `Průměrně zůstalo: ${formatResources(summary.averageResourcesRemaining)}`,
-    `Průměrné nákupy: ${summary.averageUnitsBought.toFixed(1)}`,
+    `Průměrně vyslaných jednotek: ${summary.averageUnitsDispatched.toFixed(1)}`,
     `Průměrné výpravy: ${summary.averageMissions.toFixed(1)}`,
     `Využitá hlášení o banditech: ${summary.averageBanditReportsUsed.toFixed(1)}`,
     `Postavené návnady: ${summary.averageBaitsBuilt.toFixed(1)}`,
@@ -559,6 +595,7 @@ function patch(payload: AdminPayload) {
   const previousPhase=last?.state.phase;
   last = payload;
   const state = payload.state;
+  document.querySelector<HTMLElement>("#print-price-card")!.innerHTML=printPriceMarkup(state);
   const enteredFreshDraft=state.phase==="draft"&&previousPhase!==undefined&&previousPhase!=="draft";
   if (enteredFreshDraft) {
     previewSequence++;
@@ -585,16 +622,12 @@ function patch(payload: AdminPayload) {
   }
   if (!economyControlsInitialized) {
     const values:Record<string,number>={
-      "scout-currency":state.config.economy.recruitmentCosts.scout.currency??0,
-      "patrol-currency":state.config.economy.recruitmentCosts.patrol.currency??0,
-      "builder-currency":state.config.economy.recruitmentCosts.builder.currency??0,
+      "scout-currency":state.config.economy.unitCosts.scout.currency??0,
+      "patrol-currency":state.config.economy.unitCosts.patrol.currency??0,
       "tower-hide":state.config.economy.towerCost.hide??0,
       "tower-lumber":state.config.economy.towerCost.lumber??0,
-      "scout-basic-travel":state.config.scoutTiers.basic?.travelCostPerKm??0,
-      "scout-advanced-travel":state.config.scoutTiers.advanced?.travelCostPerKm??0,
-      "patrol-basic-travel":state.config.patrolTiers.basic?.travelCostPerKm??0,
-      "patrol-advanced-travel":state.config.patrolTiers.advanced?.travelCostPerKm??0,
-      "builder-travel":state.config.builderTravelCostPerKm,
+      "scout-travel":state.config.scoutTravelCostPerKm,
+      "patrol-travel":state.config.patrolTravelCostPerKm,
     };
     for (const [key,value] of Object.entries(values)) document.querySelector<HTMLInputElement>(`[data-economy=${key}]`)!.value=String(value);
     economyControlsInitialized=true;
@@ -639,7 +672,7 @@ function patch(payload: AdminPayload) {
     }
     document.querySelector<HTMLElement>("#map-attribution")!.innerHTML=mapAttributionHtml(state.map);
   }
-  document.querySelector<HTMLDivElement>("#teams")!.innerHTML = state.teams.map(team=>`<p><span style="color:${team.color}">●</span> <a href="/game/${team.id}">${team.displayName}</a> — ${state.units.filter(unit=>unit.teamId===team.id&&unit.status==="available").length} volných jednotek</p>`).join("");
+  document.querySelector<HTMLDivElement>("#teams")!.innerHTML = state.teams.map(team=>`<p><span style="color:${team.color}">●</span> <a href="/game/${team.id}">${team.displayName}</a> — ${state.units.filter(unit=>unit.teamId===team.id).length} jednotek na výpravě</p>`).join("");
   document.querySelector<HTMLDivElement>("#standings")!.innerHTML = payload.standings.length
     ? `<ol>${payload.standings.map(item=>`<li>${item.rank}. ${item.teamId} — nalezeno po ${realSecondsCs(item.encounteredAtMinute-state.config.initialStoryMinute,payload.ticksPerSecond)}</li>`).join("")}</ol>`
     : `<p class="muted">Tábor zatím nikdo nenalezl.</p>`;
@@ -648,7 +681,8 @@ function patch(payload: AdminPayload) {
 }
 
 document.querySelectorAll<HTMLButtonElement>("[data-action]").forEach(button => button.addEventListener("click", () => void action(button.dataset.action!)));
-document.querySelector<HTMLButtonElement>("#print-map")!.addEventListener("click",printActiveMap);
+document.querySelector<HTMLButtonElement>("#print-map")!.addEventListener("click",()=>printActiveMap());
+document.querySelector<HTMLButtonElement>("#print-map-tiled")!.addEventListener("click",()=>printActiveMap("tiled"));
 document.querySelector<HTMLSelectElement>("#tps")!.addEventListener("change", event => void setTps(Number((event.currentTarget as HTMLSelectElement).value)));
 document.querySelector<HTMLButtonElement>("#save-economy")!.addEventListener("click",()=>void saveEconomy());
 document.querySelectorAll<HTMLInputElement>("[data-map-option]").forEach(input=>input.addEventListener("input",()=>{updateRangeLabels();markGenerationSettingsChanged();}));

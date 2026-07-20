@@ -11,10 +11,9 @@ const paymentSources: Record<CostMaterial, ResourceKind> = {
 };
 
 export const defaultEconomyConfig = (): EconomyConfig => ({
-  recruitmentCosts: {
+  unitCosts: {
     scout: { currency: 10 },
     patrol: { currency: 15 },
-    builder: {},
   },
   towerCost: { hide: 20, lumber: 10 },
 });
@@ -31,7 +30,10 @@ export function normalizeEconomyConfig(economy:EconomyConfig|undefined):EconomyC
     };
   };
   return {
-    recruitmentCosts:Object.fromEntries(Object.entries(economy.recruitmentCosts).map(([type,cost])=>[type,normalizeCost(cost)])) as EconomyConfig["recruitmentCosts"],
+    unitCosts:{
+      scout:normalizeCost(economy.unitCosts.scout),
+      patrol:normalizeCost(economy.unitCosts.patrol),
+    },
     towerCost:normalizeCost(economy.towerCost),
   };
 }

@@ -29,7 +29,12 @@ function observationLine(state: MatchState, observation: BufferedObservation): s
   if (observation.kind === "camp") {
     return `${storyTime(observation.observedAtMinute)} — nalezeno hledané ležení ${where}.`;
   }
-  return `${storyTime(observation.observedAtMinute)} — spatřen osamělý cestující ${where}, směřoval ${observation.direction}.`;
+  const condition=observation.travelCondition==="fresh"
+    ? " Působil odpočatě a čerstvě zásobený."
+    : observation.travelCondition==="weary"
+      ? " Působil unaveně a zaprášeně z dlouhé cesty."
+      : "";
+  return `${storyTime(observation.observedAtMinute)} — spatřen osamělý cestující ${where}, směřoval ${observation.direction}.${condition}`;
 }
 
 export function mobileDebrief(

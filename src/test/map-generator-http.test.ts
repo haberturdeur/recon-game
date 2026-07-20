@@ -54,7 +54,7 @@ test("admin start locks the previewed map and speeds, then replay restores them"
     assert.equal(storedPreview.preview.map.id,selectedMapId);
     assert.deepEqual(Object.fromEntries(Object.keys(settings).map(key=>[key,storedPreview.preview.settings[key as keyof typeof settings]])),settings);
 
-    const speeds={scout:24,patrol:18,builder:12,bandit:20};
+    const speeds={scout:24,patrol:18,bandit:20};
     const resourceIncomeScenarios=[
       {provisions:5,silver:2,hide:1,lumber:1},
       {provisions:20,silver:10,hide:10,lumber:10},
@@ -91,7 +91,7 @@ test("admin start locks the previewed map and speeds, then replay restores them"
 
   const recovered=await MatchRuntime.load(directory,"generator");
   assert.equal(recovered.engine.state.map.id,selectedMapId);
-  assert.deepEqual(recovered.engine.state.config.speedKmPerHour,{scout:24,patrol:18,builder:12,bandit:20});
+  assert.deepEqual(recovered.engine.state.config.speedKmPerHour,{scout:24,patrol:18,bandit:20});
   assert.equal(recovered.engine.state.phase,"paused");
   assert.equal((await recovered.store.readMapPreview())?.map.id,selectedMapId);
   await recovered.close();

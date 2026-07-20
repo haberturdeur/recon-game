@@ -9,7 +9,7 @@ import { pointAlongEdge } from "../domain/graph.js";
 import { generateOrganicMap, type OrganicMapOptions } from "../domain/organic-map.js";
 import { simulatePlayers } from "../domain/player-simulator.js";
 import { resourceKinds } from "../domain/resources.js";
-import type { DepoNotification, EconomyConfig, MatchState, Point, Report, ResourceCost, ResourceStorage, RoadMap, TeamConfig, TrajectorySegment, UnitType } from "../domain/types.js";
+import type { DepoNotification, EconomyConfig, MatchState, Point, Report, ResourceCost, ResourceStorage, RoadMap, TeamConfig, TrajectorySegment } from "../domain/types.js";
 import { crossroadsPage, page } from "./page.js";
 import type { MatchRuntime } from "./runtime.js";
 import { LatestOnlyWriter } from "./latest-only-writer.js";
@@ -184,8 +184,8 @@ function czechError(error: unknown): string {
   const message = (error as Error).message;
   const translations: Record<string,string> = {
     "Unit is not available":"Jednotka není volná.",
-    "Too many patrol waypoints":"Patrola má pro svou úroveň příliš mnoho bodů.",
-    "Scout stay exceeds tier limit":"Doba průzkumu překračuje limit úrovně.",
+    "Too many patrol waypoints":"Patrola má příliš mnoho bodů.",
+    "Scout stay exceeds limit":"Doba průzkumu překračuje povolený limit.",
     "Construction target is beyond deployment range":"Cíl stavby leží mimo dosah základny.",
     "Expected match phase running":"Hra právě neběží.",
     "Expected match phase draft":"Mapu lze měnit pouze během přípravy.",
@@ -204,7 +204,7 @@ function czechError(error: unknown): string {
     "Insufficient currency in storage":"Ve skladu není dostatek stříbra.",
     "Insufficient hide in storage":"Ve skladu není dostatek kůží.",
     "Insufficient lumber in storage":"Ve skladu není dostatek řeziva.",
-    "Team already has a different DEPO chest":"Tým už má přiřazenou jinou hlavní truhlu DEPO.",
+    "Each team can have at most one DEPO chest":"Každý tým může mít přiřazené nejvýše jedno DEPO.",
     "DEPO chest already belongs to a different team":"Tato truhla DEPO už patří jinému týmu.",
     "Chest revision conflict":"Truhla ohlásila rozdílný obsah se stejnou revizí.",
     "The DEPO chest is authoritative":"Stav skladu určuje fyzická truhla DEPO.",
@@ -267,24 +267,23 @@ export function createReconServer(runtime: MatchRuntime, options: { newGameTeams
       if (url.pathname === "/api/admin/config/speeds" && request.method === "POST") {
         if (runtime.engine.state.phase!=="draft") throw new Error("Expected match phase draft");
         const data=await body(request); const requestId=requiredString(data,"requestId");
-        const speeds={scout:requiredNumber(data,"scout",1,5_000),patrol:requiredNumber(data,"patrol",1,5_000),builder:requiredNumber(data,"builder",1,5_000),bandit:requiredNumber(data,"bandit",1,5_000)};
+        const speeds={scout:requiredNumber(data,"scout",1,5_000),patrol:requiredNumber(data,"patrol",1,5_000),bandit:requiredNumber(data,"bandit",1,5_000)};
         await runtime.execute(async engine=>{await engine.idempotent(requestId,async()=>engine.configureMovementSpeeds(speeds));});
         json(response,200,{ok:true}); return;
       }
       if (url.pathname === "/api/admin/config/economy" && request.method === "POST") {
         const data=await body(request); const requestId=requiredString(data,"requestId");
-        const recruitment=data.recruitmentCosts;
-        if (!recruitment || typeof recruitment!=="object" || Array.isArray(recruitment)) throw new Error("Invalid recruitment costs");
-        const values=recruitment as Record<string,unknown>;
+        const units=data.unitCosts;
+        if (!units||typeof units!=="object"||Array.isArray(units)) throw new Error("Invalid unit costs");
+        const values=units as Record<string,unknown>;
         const economy:EconomyConfig={
-          recruitmentCosts:{scout:resourceCost(values.scout,"scout recruitment cost"),patrol:resourceCost(values.patrol,"patrol recruitment cost"),builder:resourceCost(values.builder,"builder recruitment cost")},
+          unitCosts:{scout:resourceCost(values.scout,"scout unit cost"),patrol:resourceCost(values.patrol,"patrol unit cost")},
           towerCost:resourceCost(data.towerCost,"tower cost"),
         };
         await runtime.execute(async engine=>{await engine.idempotent(requestId,async()=>engine.configureEconomy({
           economy,
-          patrolTravelProvisionsPerKm:numberRecord(data.patrolTravelProvisionsPerKm,"patrol travel rates"),
-          scoutTravelProvisionsPerKm:numberRecord(data.scoutTravelProvisionsPerKm,"scout travel rates"),
-          builderTravelProvisionsPerKm:requiredNumber(data,"builderTravelProvisionsPerKm",0,1_000),
+          patrolTravelProvisionsPerKm:requiredNumber(data,"patrolTravelProvisionsPerKm",0,1_000),
+          scoutTravelProvisionsPerKm:requiredNumber(data,"scoutTravelProvisionsPerKm",0,1_000),
         }));});
         json(response,200,{ok:true,economy:runtime.engine.state.config.economy}); return;
       }
@@ -338,7 +337,7 @@ export function createReconServer(runtime: MatchRuntime, options: { newGameTeams
         const config=configForMap(preview.map,campNodeId,runtime.engine.state.config);
         config.speedKmPerHour={
           scout:requiredNumber(data,"scout",1,5_000),patrol:requiredNumber(data,"patrol",1,5_000),
-          builder:requiredNumber(data,"builder",1,5_000),bandit:requiredNumber(data,"bandit",1,5_000),
+          bandit:requiredNumber(data,"bandit",1,5_000),
         };
         if (!Array.isArray(data.resourceIncomeScenarios)||data.resourceIncomeScenarios.some(scenario=>!scenario||typeof scenario!=="object"||Array.isArray(scenario))) throw new Error("Resource income scenarios are invalid");
         const resourceIncomeScenarios=data.resourceIncomeScenarios.map(raw=>Object.fromEntries(resourceKinds.map(kind=>[kind,(raw as Record<string,unknown>)[kind]])) as ResourceStorage);
@@ -372,7 +371,7 @@ export function createReconServer(runtime: MatchRuntime, options: { newGameTeams
                 const config=configForMap(storedPreview.map,campNodeId,engine.state.config);
                 config.speedKmPerHour={
                   scout:requiredNumber(data,"scout",1,5_000),patrol:requiredNumber(data,"patrol",1,5_000),
-                  builder:requiredNumber(data,"builder",1,5_000),bandit:requiredNumber(data,"bandit",1,5_000),
+                  bandit:requiredNumber(data,"bandit",1,5_000),
                 };
                 if (banditCount!==undefined) config.banditCount=banditCount;
                 await engine.configureMap(storedPreview.map,config,campNodeId);
@@ -382,7 +381,7 @@ export function createReconServer(runtime: MatchRuntime, options: { newGameTeams
                 const config=configForMap(generated.map,generated.campNodeId,engine.state.config);
                 config.speedKmPerHour={
                   scout:requiredNumber(data,"scout",1,5_000),patrol:requiredNumber(data,"patrol",1,5_000),
-                  builder:requiredNumber(data,"builder",1,5_000),bandit:requiredNumber(data,"bandit",1,5_000),
+                  bandit:requiredNumber(data,"bandit",1,5_000),
                 };
                 if (banditCount!==undefined) config.banditCount=banditCount;
                 await engine.configureMap(generated.map,config,generated.campNodeId);
@@ -419,12 +418,10 @@ export function createReconServer(runtime: MatchRuntime, options: { newGameTeams
         const action = requiredString(data,"action");
         await runtime.execute(async engine => {
           await engine.idempotent(requestId, async () => {
-            if (action === "patrol") await engine.dispatchPatrol(teamId,requiredString(data,"unitId"),Array.isArray(data.waypointNodeIds)?data.waypointNodeIds.map(String):[]);
-            else if (action === "scout") await engine.dispatchScout(teamId,requiredString(data,"unitId"),requiredString(data,"destinationNodeId"),Number(data.stayMinutes));
-            else if (action === "construction") await engine.dispatchConstruction(teamId,requiredString(data,"unitId"),requiredString(data,"targetNodeId"));
-            else if (action === "bait") await engine.dispatchBait(teamId,requiredString(data,"unitId"),requiredString(data,"targetNodeId"));
-            else if (action === "transfer") await engine.transfer(teamId,requiredString(data,"unitId"),requiredString(data,"destinationStationId"));
-            else if (action === "recruit") await engine.recruit(teamId,requiredString(data,"type") as UnitType,requiredString(data,"tierId"));
+            if (action === "patrol") await engine.dispatchPatrol(teamId,requiredString(data,"originStationId"),Array.isArray(data.waypointNodeIds)?data.waypointNodeIds.map(String):[]);
+            else if (action === "scout") await engine.dispatchScout(teamId,requiredString(data,"originStationId"),requiredString(data,"destinationNodeId"),Number(data.stayMinutes));
+            else if (action === "construction") await engine.dispatchConstruction(teamId,requiredString(data,"originStationId"),requiredString(data,"targetNodeId"));
+            else if (action === "bait") await engine.dispatchBait(teamId,requiredString(data,"originStationId"),requiredString(data,"targetNodeId"));
             else if (action === "reportStatus") await engine.setReportStatus(teamId,requiredString(data,"reportId"),requiredString(data,"status") as "read"|"delivered");
             else throw new Error("Neznámý rozkaz");
           });
@@ -436,11 +433,10 @@ export function createReconServer(runtime: MatchRuntime, options: { newGameTeams
         const teamId = teamQuote[1]!; runtime.engine.teamView(teamId);
         const data = await body(request); const action = requiredString(data,"action");
         let quote;
-        if (action === "patrol") quote = runtime.engine.quotePatrol(teamId,requiredString(data,"unitId"),Array.isArray(data.waypointNodeIds)?data.waypointNodeIds.map(String):[]);
-        else if (action === "scout") quote = runtime.engine.quoteScout(teamId,requiredString(data,"unitId"),requiredString(data,"destinationNodeId"),Number(data.stayMinutes));
-        else if (action === "construction") quote = runtime.engine.quoteConstruction(teamId,requiredString(data,"unitId"),requiredString(data,"targetNodeId"));
-        else if (action === "bait") quote = runtime.engine.quoteBait(teamId,requiredString(data,"unitId"),requiredString(data,"targetNodeId"));
-        else if (action === "transfer") quote = runtime.engine.quoteTransfer(teamId,requiredString(data,"unitId"),requiredString(data,"destinationStationId"));
+        if (action === "patrol") quote = runtime.engine.quotePatrol(teamId,requiredString(data,"originStationId"),Array.isArray(data.waypointNodeIds)?data.waypointNodeIds.map(String):[]);
+        else if (action === "scout") quote = runtime.engine.quoteScout(teamId,requiredString(data,"originStationId"),requiredString(data,"destinationNodeId"),Number(data.stayMinutes));
+        else if (action === "construction") quote = runtime.engine.quoteConstruction(teamId,requiredString(data,"originStationId"),requiredString(data,"targetNodeId"));
+        else if (action === "bait") quote = runtime.engine.quoteBait(teamId,requiredString(data,"originStationId"),requiredString(data,"targetNodeId"));
         else throw new Error("Tento rozkaz nelze nacenit");
         json(response,200,{quote}); return;
       }
