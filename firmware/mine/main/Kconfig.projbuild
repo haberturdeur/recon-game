@@ -1,0 +1,20 @@
+menu "Recon mine configuration"
+
+choice RECON_MINE_RESOURCE
+    prompt "Resource produced by this box"
+    default RECON_MINE_RESOURCE_SILVER
+
+    config RECON_MINE_RESOURCE_PROVISIONS
+        bool "Provisions"
+
+    config RECON_MINE_RESOURCE_SILVER
+        bool "Silver / gold"
+
+    config RECON_MINE_RESOURCE_STONE
+        bool "Stone / cut stone"
+
+    config RECON_MINE_RESOURCE_LUMBER
+        bool "Lumber / hardwood"
+endchoice
+
+endmenu

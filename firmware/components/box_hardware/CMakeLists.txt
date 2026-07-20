@@ -1,0 +1,23 @@
+idf_component_register(
+    SRCS
+        "mfrc522_software_spi.cpp"
+        "mining_rules.cpp"
+        "rfid_reader.cpp"
+        "sound_effects.cpp"
+        "status_display.cpp"
+        "world_resources.cpp"
+    INCLUDE_DIRS "include"
+    EMBED_FILES
+        "audio/accept.wav"
+        "audio/beep.wav"
+        "audio/drop.wav"
+        "audio/error.wav"
+    REQUIRES
+        driver
+        esp_driver_dac
+        esp_lcd
+        esp_lcd_touch_xpt2046
+        esp_timer
+        lvgl
+        Arduino_MFRC522v2
+)
