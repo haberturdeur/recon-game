@@ -142,6 +142,17 @@ code { background:#e8dfca; padding:.1rem .3rem; border-radius:3px; }
   .admin-error { top:4.9rem; right:var(--layout-space); max-width:calc(100vw - 1.5rem); }
   .admin-attribution { max-width:85vw; }
 }
+@media print {
+  @page { size:landscape; margin:8mm; }
+  :root,body { background:white; }
+  body { print-color-adjust:exact; -webkit-print-color-adjust:exact; }
+  .admin-shell { position:static; overflow:visible; background:white; }
+  .admin-topbar,.admin-setup-toggle,.admin-sidebar,.admin-error { display:none !important; }
+  .admin-map { position:static; width:100%; }
+  .admin-map svg.map { display:block; width:100%; height:auto; max-height:calc(100vh - 12mm); border:0; border-radius:0; background:white; break-inside:avoid; }
+  .admin-attribution { position:static; display:block; max-width:none; padding:2mm 0 0; background:transparent; color:#29251d; text-align:right; }
+  .admin-attribution a { color:inherit; text-decoration:none; }
+}
 `;
 
 export function page(title: string, script: string, context: Record<string, string> = {}): string {

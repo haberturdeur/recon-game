@@ -27,7 +27,7 @@ const range=(label:string,key:string,minimum:number,maximum:number,step:number,v
 
 app.innerHTML = `<div class="admin-shell">
 <div id="admin-map" class="admin-map"></div>
-<header class="admin-topbar"><button id="toggle-play-panels" class="panel-toggle secondary" aria-controls="admin-play-sidebar" aria-expanded="true" title="Skrýt nebo zobrazit ovládání hry">☰</button><h1>Správa průzkumné hry</h1><span id="phase" class="status"></span><strong id="story-time"></strong></header>
+<header class="admin-topbar"><button id="toggle-play-panels" class="panel-toggle secondary" aria-controls="admin-play-sidebar" aria-expanded="true" title="Skrýt nebo zobrazit ovládání hry">☰</button><h1>Správa průzkumné hry</h1><span id="phase" class="status"></span><strong id="story-time"></strong><button id="print-map" class="secondary" disabled title="Otevřít tisk mapy; v dialogu lze zvolit Uložit jako PDF">Tisk / PDF</button></header>
 <button id="toggle-setup-panels" class="panel-toggle secondary admin-setup-toggle" aria-controls="admin-setup-sidebar" aria-expanded="true" title="Skrýt nebo zobrazit nastavení mapy">⚙</button>
 <div id="error" class="error admin-error"></div>
 <aside id="admin-play-sidebar" class="admin-sidebar admin-play-sidebar" aria-label="Ovládání a stav hry">
@@ -136,6 +136,23 @@ app.innerHTML = `<div class="admin-shell">
 
 function showError(message: string) {
   document.querySelector<HTMLDivElement>("#error")!.textContent = message;
+}
+
+function updatePrintAvailability():void {
+  document.querySelector<HTMLButtonElement>("#print-map")!.disabled=!document.querySelector("#admin-map svg.map");
+}
+
+function printActiveMap():void {
+  const svg=document.querySelector<SVGSVGElement>("#admin-map svg.map");
+  if (!svg) return;
+  const currentViewBox=svg.getAttribute("viewBox");
+  const fullViewBox=svg.dataset.fullViewBox;
+  if (fullViewBox) svg.setAttribute("viewBox",fullViewBox);
+  const restore=()=>{
+    if (currentViewBox===null) svg.removeAttribute("viewBox"); else svg.setAttribute("viewBox",currentViewBox);
+  };
+  window.addEventListener("afterprint",restore,{once:true});
+  window.print();
 }
 
 async function action(name: string) {
@@ -503,6 +520,7 @@ function renderPreview(payload:PreviewPayload) {
   const container=document.querySelector<HTMLDivElement>("#admin-map")!;
   container.innerHTML=mapSvg({map:payload.map,stations:[station]});
   renderedMapId=`preview:${payload.map.id}`;
+  updatePrintAvailability();
   enableMapNavigation(container);
   enableDetectionCursor(container);
   renderDetectionPreview();
@@ -531,7 +549,7 @@ async function loadStoredPreview() {
     if (last) {
       const container=document.querySelector<HTMLDivElement>("#admin-map")!;
       container.innerHTML=mapSvg({map:last.state.map,stations:last.state.stations,teams:last.state.teams});
-      renderedMapId=`draft:${last.state.map.id}`; enableMapNavigation(container);
+      renderedMapId=`draft:${last.state.map.id}`; updatePrintAvailability(); enableMapNavigation(container);
     }
     markGenerationSettingsChanged();
   } catch (caught) { showError((caught as Error).message); }
@@ -634,6 +652,7 @@ function patch(payload: AdminPayload) {
     if (renderedMapId!==state.map.id || !mapContainer.querySelector("svg.map")) {
       mapContainer.innerHTML=mapSvg({map:state.map,stations:state.stations,routes:activeRoutes,adminState:state,ticksPerSecond:payload.ticksPerSecond});
       renderedMapId=state.map.id;
+      updatePrintAvailability();
       adminRouteSignature=JSON.stringify(activeRoutes.map(route=>[route.id,route.color,route.nodeIds]));
       enableMapNavigation(mapContainer);
     } else {
@@ -653,6 +672,7 @@ function patch(payload: AdminPayload) {
 }
 
 document.querySelectorAll<HTMLButtonElement>("[data-action]").forEach(button => button.addEventListener("click", () => void action(button.dataset.action!)));
+document.querySelector<HTMLButtonElement>("#print-map")!.addEventListener("click",printActiveMap);
 document.querySelector<HTMLSelectElement>("#tps")!.addEventListener("change", event => void setTps(Number((event.currentTarget as HTMLSelectElement).value)));
 document.querySelector<HTMLButtonElement>("#save-economy")!.addEventListener("click",()=>void saveEconomy());
 document.querySelector<HTMLDivElement>("#team-resource-storage")!.addEventListener("input",event=>{const input=(event.target as HTMLElement).closest<HTMLInputElement>("[data-storage-resource]");if(input)input.dataset.dirty="true";});

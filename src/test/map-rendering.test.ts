@@ -89,6 +89,7 @@ test("map grid uses Excel-style pointer-inert vector labels beyond Z",()=>{
   const svg=mapSvg({map,stations:[]});
   assert.ok(grid.columns>26);
   assert.ok(grid.rows>26);
+  assert.match(svg,/data-full-view-box="[^"]+"/);
   assert.match(svg,/data-grid-label="A"/);
   assert.match(svg,/data-grid-label="Z"/);
   assert.match(svg,/data-grid-label="AA"/);

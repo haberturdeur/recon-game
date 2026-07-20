@@ -77,7 +77,7 @@ export function mapSvg(input: {
     const className = node.id === input.selectedNode ? "node selected" : "node";
     return `<circle data-map-marker data-node="${node.id}" class="${className}" cx="${node.x}" cy="${node.y}" r="${nodeRadius}"><title>Bod pro umístění</title></circle>`;
   }).join("");
-  return `<svg class="map" data-map-id="${map.id}" viewBox="${minX} ${minY} ${width} ${height}" role="img" aria-label="Mapa cest">
+  return `<svg class="map" data-map-id="${map.id}" data-full-view-box="${minX} ${minY} ${width} ${height}" viewBox="${minX} ${minY} ${width} ${height}" role="img" aria-label="Mapa cest">
     <g data-map-layer="cartography">${cartography}</g>
     <g data-map-layer="grid">${gridSvg(map,minX,minY,maxX,maxY)}</g>
     <g data-map-layer="detection"></g>
