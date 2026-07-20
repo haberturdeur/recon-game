@@ -1,15 +1,18 @@
 import { createHash } from "node:crypto";
+import { brotliCompressSync,constants,gzipSync } from "node:zlib";
 import { readFile } from "node:fs/promises";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { configForMap } from "../domain/map-config.js";
+import { pointAlongEdge } from "../domain/graph.js";
 import { generateOrganicMap, type OrganicMapOptions } from "../domain/organic-map.js";
 import { simulatePlayers } from "../domain/player-simulator.js";
 import { resourceKinds } from "../domain/resources.js";
-import type { EconomyConfig, ResourceDeposit, ResourceCost, ResourceStorage, TeamConfig, UnitType } from "../domain/types.js";
+import type { EconomyConfig, MatchState, Point, ResourceDeposit, ResourceCost, ResourceStorage, RoadMap, TeamConfig, TrajectorySegment, UnitType } from "../domain/types.js";
 import { crossroadsPage, page } from "./page.js";
 import type { MatchRuntime } from "./runtime.js";
+import { LatestOnlyWriter } from "./latest-only-writer.js";
 
 const currentDirectory = path.dirname(fileURLToPath(import.meta.url));
 
@@ -31,6 +34,75 @@ function json(response: ServerResponse, status: number, value: unknown) {
 
 function html(response: ServerResponse, value: string) {
   response.writeHead(200, { "content-type":"text/html; charset=utf-8", "cache-control":"no-store" }); response.end(value);
+}
+
+function immutableJson(request:IncomingMessage,response:ServerResponse,value:unknown):void {
+  const raw=Buffer.from(JSON.stringify(value)); const accepted=request.headers["accept-encoding"]??"";
+  const [body,encoding]=accepted.includes("br")
+    ? [brotliCompressSync(raw,{params:{[constants.BROTLI_PARAM_QUALITY]:5}}),"br"] as const
+    : accepted.includes("gzip")?[gzipSync(raw),"gzip"] as const:[raw,undefined] as const;
+  response.writeHead(200,{"content-type":"application/json; charset=utf-8","cache-control":"public, max-age=31536000, immutable","content-length":body.length,"vary":"accept-encoding",...(encoding?{"content-encoding":encoding}:{})});
+  response.end(body);
+}
+
+function trajectoryPoint(map:RoadMap,segments:TrajectorySegment[],minute:number):Point|undefined {
+  const segment=segments.find(item=>minute>=item.startMinute&&minute<=item.endMinute);
+  const selected=segment??(minute<(segments[0]?.startMinute??0)?segments[0]:segments.at(-1));
+  if (!selected) return undefined;
+  const duration=selected.endMinute-selected.startMinute;
+  const progress=!segment||duration<=0?(minute<selected.startMinute?0:1):Math.max(0,Math.min(1,(minute-selected.startMinute)/duration));
+  return pointAlongEdge(map,selected.fromNodeId,selected.toNodeId,progress);
+}
+
+function adminLiveState(state:MatchState) {
+  return {
+    id:state.id,phase:state.phase,simMinute:state.simMinute,config:state.config,teams:state.teams,campNodeId:state.campNodeId,
+    resourceStorageByTeam:state.resourceStorageByTeam,stations:state.stations,baits:state.baits,units:state.units,
+    missions:state.missions.filter(mission=>mission.status==="active"),
+    bandits:state.bandits.map(journey=>({
+      teamId:journey.teamId,banditId:journey.banditId,index:journey.index,destinationNodeId:journey.destinationNodeId,
+      startsAtMinute:journey.startsAtMinute,endsAtMinute:journey.endsAtMinute,baitId:journey.baitId,
+      currentPoint:trajectoryPoint(state.map,journey.segments,state.simMinute),
+    })),
+  };
+}
+
+function adminPayload(runtime:MatchRuntime) {
+  return {state:adminLiveState(runtime.engine.state),mapId:runtime.engine.state.map.id,ticksPerSecond:runtime.currentTicksPerSecond,standings:runtime.engine.standings()};
+}
+
+function teamPayload(runtime:MatchRuntime,teamId:string) {
+  const view=runtime.engine.teamView(teamId); const {map,missions,...state}=view;
+  return {state:{...state,missions:missions.filter(mission=>mission.status==="active")},mapId:map.id};
+}
+
+function adminTickPayload(runtime:MatchRuntime) {
+  const state=runtime.engine.state;
+  return {
+    simMinute:state.simMinute,ticksPerSecond:runtime.currentTicksPerSecond,
+    bandits:state.bandits.map(journey=>({teamId:journey.teamId,banditId:journey.banditId,currentPoint:trajectoryPoint(state.map,journey.segments,state.simMinute)})),
+  };
+}
+
+function eventStream(request:IncomingMessage,response:ServerResponse,runtime:MatchRuntime,full:()=>unknown,tick:()=>unknown):void {
+  response.writeHead(200,{"content-type":"text/event-stream; charset=utf-8","cache-control":"no-cache, no-transform","connection":"keep-alive"});
+  response.flushHeaders();
+  let lastSequence=-1;
+  const writer=new LatestOnlyWriter(message=>response.write(message));
+  const publish=()=>{
+    writer.publish(()=>{
+      if (runtime.engine.lastSequence!==lastSequence) {
+        lastSequence=runtime.engine.lastSequence;
+        return `event: state\ndata: ${JSON.stringify(full())}\n\n`;
+      }
+      return `event: tick\ndata: ${JSON.stringify(tick())}\n\n`;
+    });
+  };
+  publish();
+  const unsubscribe=runtime.subscribe(publish);
+  response.on("drain",()=>writer.drain());
+  const keepalive=setInterval(()=>writer.writeOptional(": keepalive\n\n"),15_000);
+  request.on("close",()=>{clearInterval(keepalive);unsubscribe();});
 }
 
 function requiredString(data: Record<string, unknown>, key: string): string {
@@ -146,8 +218,17 @@ export function createReconServer(runtime: MatchRuntime, options: { newGameTeams
         const contents=await readFile(path.join(currentDirectory,"..","domain",`${domainAsset[1]}.js`));
         response.writeHead(200,{"content-type":"text/javascript; charset=utf-8","cache-control":"no-store"}); response.end(contents); return;
       }
+      const mapAsset=url.pathname.match(/^\/api\/map\/(.+)$/);
+      if (mapAsset&&request.method==="GET") {
+        if (decodeURIComponent(mapAsset[1]!)!==runtime.engine.state.map.id) { json(response,404,{error:"Nenalezeno"}); return; }
+        const {defaultCampNodeId:_,...publicMap}=runtime.engine.state.map;
+        immutableJson(request,response,publicMap); return;
+      }
+      if (url.pathname==="/api/admin/events"&&request.method==="GET") {
+        eventStream(request,response,runtime,()=>adminPayload(runtime),()=>adminTickPayload(runtime)); return;
+      }
       if (url.pathname === "/api/admin/state" && request.method === "GET") {
-        json(response, 200, { state: runtime.engine.state, ticksPerSecond: runtime.currentTicksPerSecond, standings: runtime.engine.standings() }); return;
+        json(response,200,adminPayload(runtime)); return;
       }
       if (url.pathname === "/api/admin/map/preview" && request.method === "GET") {
         if (runtime.engine.state.phase!=="draft") throw new Error("Expected match phase draft");
@@ -307,7 +388,14 @@ export function createReconServer(runtime: MatchRuntime, options: { newGameTeams
         json(response, 200, { ok:true }); return;
       }
       const teamState = url.pathname.match(/^\/api\/team\/([a-z0-9_-]+)\/state$/);
-      if (teamState && request.method === "GET") { json(response, 200, { state:runtime.engine.teamView(teamState[1]!) }); return; }
+      if (teamState && request.method === "GET") {
+        json(response,200,teamPayload(runtime,teamState[1]!)); return;
+      }
+      const teamEvents=url.pathname.match(/^\/api\/team\/([a-z0-9_-]+)\/events$/);
+      if (teamEvents&&request.method==="GET") {
+        const teamId=teamEvents[1]!; runtime.engine.teamView(teamId);
+        eventStream(request,response,runtime,()=>teamPayload(runtime,teamId),()=>({simMinute:runtime.engine.state.simMinute})); return;
+      }
       const teamOrder = url.pathname.match(/^\/api\/team\/([a-z0-9_-]+)\/order$/);
       if (teamOrder && request.method === "POST") {
         const teamId = teamOrder[1]!; runtime.engine.teamView(teamId);

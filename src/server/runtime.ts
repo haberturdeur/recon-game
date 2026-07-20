@@ -7,6 +7,7 @@ export class MatchRuntime {
   private lastSnapshotSequence = 0;
   private closing: Promise<void> | undefined;
   private ticksPerSecond = 1;
+  private readonly listeners=new Set<()=>void>();
 
   private constructor(readonly engine: MatchEngine, readonly store: MatchStore) {}
 
@@ -49,6 +50,12 @@ export class MatchRuntime {
     this.stopClock();
     this.ticksPerSecond = value;
     if (wasRunning) this.startClock();
+    this.notify();
+  }
+
+  subscribe(listener:()=>void):()=>void {
+    this.listeners.add(listener);
+    return ()=>this.listeners.delete(listener);
   }
 
   stopClock(): void {
@@ -78,10 +85,12 @@ export class MatchRuntime {
   }
 
   private async enqueue(operation: () => Promise<void>): Promise<void> {
-    const next = this.queue.then(operation);
+    const next=this.queue.then(async()=>{await operation();this.notify();});
     this.queue = next.catch(() => undefined);
     return next;
   }
+
+  private notify():void { for (const listener of this.listeners) listener(); }
 
   private async snapshotIfNeeded(): Promise<void> {
     if (this.engine.lastSequence - this.lastSnapshotSequence >= 25) await this.snapshot();

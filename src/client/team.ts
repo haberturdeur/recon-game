@@ -1,4 +1,4 @@
-import { api, enableMapNavigation, highlightMapRoute, mapAttributionHtml, mapSvg, missionTypeCs, phaseCs, routesSvg, storyTime, syncMissionRouteList, unitStatusCs, unitTypeCs, type MapRoute, type OrganizerContext, type TeamPayload } from "./shared.js";
+import { api, enableMapNavigation, highlightMapRoute, mapAttributionHtml, mapById, mapSvg, missionTypeCs, phaseCs, routesSvg, storyTime, syncMissionRouteList, unitStatusCs, unitTypeCs, type MapRoute, type OrganizerContext, type TeamPayload, type TeamWirePayload } from "./shared.js";
 import { createRequestId } from "./request-id.js";
 import type { Mission, ResourceCost, TeamView } from "../domain/types.js";
 
@@ -329,10 +329,28 @@ if (matchMedia("(max-width: 600px)").matches) {
   statusToggle.setAttribute("aria-expanded","false");
 }
 
-async function refresh() {
-  try { patch(await api<TeamPayload>(`/api/team/${teamId}/state`)); }
-  catch (caught) { showError((caught as Error).message); }
+let refreshPending=false;
+async function applyWirePayload(payload:TeamWirePayload):Promise<void> {
+  const map=await mapById(payload.mapId);
+  patch({state:{...payload.state,map}});
 }
 
-void refresh();
-setInterval(()=>void refresh(),2_000);
+async function refresh() {
+  if (refreshPending) return;
+  refreshPending=true;
+  try {
+    const payload=await api<TeamWirePayload>(`/api/team/${teamId}/state`);
+    await applyWirePayload(payload);
+  }
+  catch (caught) { showError((caught as Error).message); }
+  finally { refreshPending=false; }
+}
+
+if ("EventSource" in window) {
+  const events=new EventSource(`/api/team/${teamId}/events`);
+  events.addEventListener("state",event=>void applyWirePayload(JSON.parse((event as MessageEvent<string>).data) as TeamWirePayload).catch(caught=>showError((caught as Error).message)));
+  events.addEventListener("tick",event=>{if(last){last.state.simMinute=(JSON.parse((event as MessageEvent<string>).data) as {simMinute:number}).simMinute;patch(last);}});
+} else {
+  void refresh();
+  setInterval(()=>void refresh(),2_000);
+}

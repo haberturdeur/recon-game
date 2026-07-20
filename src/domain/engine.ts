@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { applyEvent } from "./events.js";
+import { compactBanditJourney } from "./bandit-journey.js";
 import { edgeDistance, pointAlongEdge, pointAtNode, routeThrough, shortestDistances, shortestRoute, straightLineKm, type Route } from "./graph.js";
 import { immediateObservationReport, mobileDebrief } from "./reports.js";
 import {
@@ -182,7 +183,7 @@ export class MatchEngine {
     const departureMinute=this.state.simMinute+rest;
     const destinationNodeId=this.banditDestinationNodeId(banditId,index);
     const journeys=this.state.teams.map(team=>this.banditJourney(team.id,banditId,index,destinationNodeId,departureMinute));
-    await this.commit("bandit.journeysReplaced",{banditId,journeys});
+    await this.commit("bandit.journeysReplaced",{banditId,journeys:journeys.map(compactBanditJourney)});
     await this.assignActiveBaits();
     return banditId;
   }
@@ -190,7 +191,7 @@ export class MatchEngine {
   async dispatchRecoveringBanditNow(banditId:string):Promise<void> {
     const copies=this.recoveringBanditCopies(banditId);
     const journeys=copies.map(copy=>this.banditJourney(copy.teamId,copy.banditId,copy.index,copy.destinationNodeId,this.state.simMinute,undefined,copy.baitId));
-    await this.commit("bandit.journeysReplaced",{banditId,journeys});
+    await this.commit("bandit.journeysReplaced",{banditId,journeys:journeys.map(compactBanditJourney)});
   }
 
   async removeRecoveringBandit(banditId:string):Promise<void> {
@@ -564,7 +565,7 @@ export class MatchEngine {
     const destinationNodeId=this.banditDestinationNodeId(banditId,index);
     const initialPositionNodeId=initialRadiusFraction===undefined?undefined:this.banditDestinationNodeId(`${banditId}:initial`,index,initialRadiusFraction);
     const journey=this.banditJourney(teamId,banditId,index,destinationNodeId,departureMinute,initialPositionNodeId);
-    await this.commit("bandit.journeyStarted", { journey });
+    await this.commit("bandit.journeyStarted",{journey:compactBanditJourney(journey)});
     await this.assignActiveBaits();
   }
 
@@ -620,7 +621,7 @@ export class MatchEngine {
       const sameTeamBaits=baits.filter(candidate=>candidate.teamId===scheduled.teamId);
       const selectedBait=sameTeamBaits[this.integerBetween(`bait:${scheduled.teamId}:${scheduled.banditId}:${scheduled.index}`,0,sameTeamBaits.length-1)]!;
       const journey=this.banditJourney(scheduled.teamId,scheduled.banditId,scheduled.index,selectedBait.nodeId,scheduled.startsAtMinute,undefined,selectedBait.id);
-      await this.commit("bait.assigned",{baitId:selectedBait.id,journey});
+      await this.commit("bait.assigned",{baitId:selectedBait.id,journey:compactBanditJourney(journey)});
     }
   }
 

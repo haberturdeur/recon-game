@@ -12,7 +12,7 @@ test("LAN HTTP surface separates admin and team projections and accepts orders",
   const directory = await mkdtemp(path.join(tmpdir(), "recon-http-"));
   const runtime = await MatchRuntime.create(directory, {
     id:"http", seed:"seed", map:syntheticMap,
-    config:{...structuredClone(defaultConfig),banditCount:0}, teams:exampleTeams(), campNodeId:"E2",
+    config:{...structuredClone(defaultConfig),banditCount:120}, teams:exampleTeams(), campNodeId:"E2",
   });
   const server = createReconServer(runtime);
   await new Promise<void>((resolve) => server.listen(0,"127.0.0.1",resolve));
@@ -27,6 +27,42 @@ test("LAN HTTP surface separates admin and team projections and accepts orders",
     for (const team of exampleTeams()) assert.match(crossroadsHtml,new RegExp(`/game/${team.id}`));
     assert.equal((await fetch(`${base}/admin`)).status,200);
     assert.equal((await fetch(`${base}/game/modra`)).status,200);
+    const initialAdminResponse=await fetch(`${base}/api/admin/state`);
+    const initialAdminText=await initialAdminResponse.text();
+    const initialAdmin=JSON.parse(initialAdminText) as {mapId:string;state:Record<string,unknown>};
+    assert.equal("map" in initialAdmin.state,false,"live admin polling must not repeat immutable map data");
+    assert.equal(initialAdmin.mapId,syntheticMap.id);
+    const rawMapBytes=Buffer.byteLength(JSON.stringify(syntheticMap));
+    const mapResponse=await fetch(`${base}/api/map/${encodeURIComponent(initialAdmin.mapId)}`,{headers:{"accept-encoding":"br"}});
+    assert.equal(mapResponse.status,200);
+    assert.match(mapResponse.headers.get("cache-control")??"",/immutable/);
+    assert.equal(mapResponse.headers.get("content-encoding"),"br");
+    assert.ok(Number(mapResponse.headers.get("content-length"))<rawMapBytes,"compressed map transfer must be smaller than raw JSON");
+    const publicMap=(await mapResponse.json()) as {id:string;defaultCampNodeId?:string};
+    assert.equal(publicMap.id,syntheticMap.id);
+    assert.equal(publicMap.defaultCampNodeId,undefined,"public static map must not disclose the hidden camp default");
+    const initialTeam=await (await fetch(`${base}/api/team/modra/state`)).json() as {mapId:string;state:Record<string,unknown>};
+    assert.equal("map" in initialTeam.state,false,"live team polling must not repeat immutable map data");
+    assert.equal(initialTeam.mapId,syntheticMap.id);
+    assert.ok(Buffer.byteLength(JSON.stringify(initialTeam))<50_000,"team live state exceeds its payload budget");
+
+    const eventResponse=await fetch(`${base}/api/admin/events`);
+    assert.equal(eventResponse.status,200);
+    assert.match(eventResponse.headers.get("content-type")??"",/text\/event-stream/);
+    const reader=eventResponse.body!.getReader(); const decoder=new TextDecoder(); let eventBuffer="";
+    const nextEvent=async(name:string):Promise<string>=>{
+      while (true) {
+        const marker=eventBuffer.indexOf("\n\n");
+        if (marker>=0) { const block=eventBuffer.slice(0,marker);eventBuffer=eventBuffer.slice(marker+2);if(block.includes(`event: ${name}`))return block;continue; }
+        const {value,done}=await reader.read(); if(done)throw new Error(`SSE ended before ${name}`); eventBuffer+=decoder.decode(value,{stream:true});
+      }
+    };
+    assert.match(await nextEvent("state"),/"mapId"/);
+    runtime.setTicksPerSecond(2);
+    const tickEvent=await nextEvent("tick");
+    assert.match(tickEvent,/"ticksPerSecond":2/);
+    assert.ok(Buffer.byteLength(tickEvent)<100_000,"admin tick exceeds its payload budget");
+    await reader.cancel();
     const requestIdAsset = await fetch(`${base}/assets/request-id.js`);
     assert.equal(requestIdAsset.status,200);
     assert.equal(requestIdAsset.headers.get("cache-control"),"no-store");
@@ -77,6 +113,7 @@ test("LAN HTTP surface separates admin and team projections and accepts orders",
     assert.equal(blueStorage.provisions,255,"adjusting red storage must not change blue storage");
     assert.equal(adjustedRedStorage.provisions,7);
     await fetch(`${base}/api/admin/action`,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({action:"start",requestId:"start-1"})});
+    await fetch(`${base}/api/admin/action`,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({action:"banditAdd",requestId:"bandit-add-1"})});
     const economy=await fetch(`${base}/api/admin/config/economy`,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({
       requestId:"economy-1",recruitmentCosts:{scout:{currency:11},patrol:{currency:17},builder:{}},towerCost:{stone:20,lumber:10},
       scoutTravelProvisionsPerKm:{basic:.08,advanced:.12},patrolTravelProvisionsPerKm:{basic:.1,advanced:.14},builderTravelProvisionsPerKm:.12,
@@ -93,11 +130,15 @@ test("LAN HTTP surface separates admin and team projections and accepts orders",
     assert.equal(baitOrder.status,200);
     const blue = await (await fetch(`${base}/api/team/modra/state`)).json() as {state:{missions:unknown[]}};
     const red = await (await fetch(`${base}/api/team/cervena/state`)).json() as {state:{missions:unknown[]}};
-    const admin = await (await fetch(`${base}/api/admin/state`)).json() as {ticksPerSecond:number;state:{campNodeId:string,missions:unknown[]}};
+    const admin = await (await fetch(`${base}/api/admin/state`)).json() as {ticksPerSecond:number;state:{campNodeId:string,missions:unknown[],bandits:Array<Record<string,unknown>>}};
     assert.equal(blue.state.missions.length,2);
     assert.equal(red.state.missions.length,0);
     assert.equal(admin.state.campNodeId,"E2");
     assert.equal(admin.state.missions.length,2);
+    assert.ok(Buffer.byteLength(JSON.stringify(admin))<250_000,"admin live state exceeds its maximum-bandit payload budget");
+    assert.ok(admin.state.bandits.length>0);
+    assert.equal("segments" in admin.state.bandits[0]!,false,"live bandits must not repeat complete journey segments");
+    assert.equal("routeNodeIds" in admin.state.bandits[0]!,false,"live bandits must not repeat complete routes");
     assert.equal(admin.ticksPerSecond,20);
   } finally {
     await new Promise<void>((resolve,reject)=>server.close(error=>error?reject(error):resolve()));

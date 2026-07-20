@@ -9,6 +9,7 @@ test("live clients mount the application root exactly once", async () => {
     const rootReplacements = source.match(/app\.innerHTML\s*=/g) ?? [];
     assert.equal(rootReplacements.length, 1, `${filename} must not replace the application root during polling`);
     assert.match(source, /function patch\(/);
+    assert.match(source,/new EventSource\(/,`${filename} must receive live state through server-sent events`);
     assert.match(source, /setInterval\(/);
   }
 });

@@ -1,7 +1,7 @@
-import { adminOverlaySvg, api, baitsSvg, detectionCurveSvg, enableMapNavigation, highlightMapRoute, mapAttributionHtml, mapSvg, missionTypeCs, phaseCs, realSecondsCs, routesSvg, stationsSvg, storyTime, syncMissionRouteList, type AdminPayload, type MapRoute } from "./shared.js";
+import { adminOverlaySvg, api, baitsSvg, detectionCurveSvg, enableMapNavigation, highlightMapRoute, mapAttributionHtml, mapById, mapSvg, missionTypeCs, phaseCs, realSecondsCs, routesSvg, stationsSvg, storyTime, syncMissionRouteList, type AdminBanditView, type AdminLiveState, type AdminPayload, type AdminTickPayload, type AdminWirePayload, type MapRoute } from "./shared.js";
 import { createRequestId } from "./request-id.js";
 import { baseRoundTripKm, defaultMovementSpeedsForMap, defaultRoundTripRealMinutes } from "../domain/map-config.js";
-import type { BanditJourney, MatchState, Mission, Point, ResourceStorage, RoadMap, SourceType, Station } from "../domain/types.js";
+import type { Mission, Point, ResourceStorage, RoadMap, SourceType, Station } from "../domain/types.js";
 
 const resourceKinds:Array<keyof ResourceStorage>=["provisions","silver","gold","stone","cut_stone","lumber","hardwood"];
 const resourceLabels:Record<keyof ResourceStorage,string>={provisions:"Zásoby",silver:"Stříbro",gold:"Zlato",stone:"Kámen",cut_stone:"Opracovaný kámen",lumber:"Řezivo",hardwood:"Tvrdé dřevo"};
@@ -185,7 +185,7 @@ async function saveEconomy() {
   } catch (caught) { showError((caught as Error).message); }
 }
 
-function renderTeamResourceStorage(state:MatchState):void {
+function renderTeamResourceStorage(state:AdminLiveState):void {
   const container=document.querySelector<HTMLDivElement>("#team-resource-storage")!;
   const signature=state.teams.map(team=>team.id).join("|");
   if (signature!==storageRosterSignature) {
@@ -331,18 +331,18 @@ function renderSimulationResults(payload:SimulationPayload) {
   document.querySelector("#simulation-results")!.innerHTML=`<p>Možných míst tábora: <strong>${payload.result.campCandidates}</strong> · limit jedné hry: <strong>${payload.result.maxRealMinutes} min</strong></p><p class="muted compact">Buňka ukazuje medián času úspěšného nalezení. Podrobnosti včetně příjmů, útraty a zůstatků všech zdrojů zobrazíte najetím nebo zaměřením buňky.</p><table class="simulation-matrix"><thead><tr><th scope="col">Strategie / scénář zdrojů</th>${headers}</tr></thead><tbody>${rows}</tbody></table>`;
 }
 
-function activeMissions(state:MatchState):Mission[] {
+function activeMissions(state:AdminLiveState):Mission[] {
   return state.missions.filter(mission=>mission.status==="active");
 }
 
-function adminMissionRoutes(state:MatchState):MapRoute[] {
+function adminMissionRoutes(state:AdminLiveState):MapRoute[] {
   return activeMissions(state).filter(mission=>!hiddenMissionRouteIds.has(mission.id)).map(mission=>{
     const team=state.teams.find(candidate=>candidate.id===mission.teamId);
     return {id:mission.id,nodeIds:mission.routeNodeIds,color:team?.color??"#d18c18",label:`${team?.displayName??mission.teamId}: ${mission.unitId} — ${missionTypeCs(mission.type)}`};
   });
 }
 
-function patchAdminRouteLayer(state:MatchState,force=false):void {
+function patchAdminRouteLayer(state:AdminLiveState,force=false):void {
   const routes=adminMissionRoutes(state);
   const signature=JSON.stringify(routes.map(route=>[route.id,route.color,route.nodeIds]));
   if (!force&&signature===adminRouteSignature) return;
@@ -353,7 +353,7 @@ function patchAdminRouteLayer(state:MatchState,force=false):void {
   if (highlightedMissionRoute) highlightMapRoute(container,highlightedMissionRoute,true);
 }
 
-function renderAdminMissionList(state:MatchState,ticksPerSecond:number):void {
+function renderAdminMissionList(state:AdminLiveState,ticksPerSecond:number):void {
   for (const id of hiddenMissionRouteIds) if (!state.missions.some(mission=>mission.id===id&&mission.status==="active")) hiddenMissionRouteIds.delete(id);
   syncMissionRouteList({
     container:document.querySelector<HTMLElement>("#missions")!,
@@ -378,15 +378,15 @@ function renderAdminMissionList(state:MatchState,ticksPerSecond:number):void {
   });
 }
 
-function recoveringBandits(state:MatchState):Array<{banditId:string;index:number;departureMinute:number;copies:BanditJourney[]}> {
-  const grouped=new Map<string,BanditJourney[]>();
+function recoveringBandits(state:AdminLiveState):Array<{banditId:string;index:number;departureMinute:number;copies:AdminBanditView[]}> {
+  const grouped=new Map<string,AdminBanditView[]>();
   for (const journey of state.bandits) grouped.set(journey.banditId,[...(grouped.get(journey.banditId)??[]),journey]);
   return [...grouped.entries()].flatMap(([banditId,copies])=>copies.length===state.teams.length&&copies.every(copy=>copy.startsAtMinute>state.simMinute)
     ? [{banditId,index:copies[0]!.index,departureMinute:Math.min(...copies.map(copy=>copy.startsAtMinute)),copies}]
     : []).sort((a,b)=>a.departureMinute-b.departureMinute||a.banditId.localeCompare(b.banditId));
 }
 
-function renderBanditRecoveryQueue(state:MatchState,ticksPerSecond:number):void {
+function renderBanditRecoveryQueue(state:AdminLiveState,ticksPerSecond:number):void {
   const container=document.querySelector<HTMLElement>("#bandit-recovery")!;
   const entries=recoveringBandits(state);
   const ids=new Set(entries.map(entry=>entry.banditId));
@@ -688,10 +688,38 @@ setupToggle.addEventListener("click",()=>toggleSidebar(setupToggle,setupSidebar,
 if (matchMedia("(max-width: 600px)").matches) { playSidebar.hidden=true; playToggle.setAttribute("aria-expanded","false"); }
 updateRangeLabels();
 
-async function refresh() {
-  try { patch(await api<AdminPayload>("/api/admin/state")); }
-  catch (caught) { showError((caught as Error).message); }
+let refreshPending=false;
+async function applyWirePayload(payload:AdminWirePayload):Promise<void> {
+  const map=await mapById(payload.mapId);
+  patch({...payload,state:{...payload.state,map}});
 }
 
-void refresh();
-setInterval(() => void refresh(), 500);
+async function refresh() {
+  if (refreshPending) return;
+  refreshPending=true;
+  try {
+    const payload=await api<AdminWirePayload>("/api/admin/state");
+    await applyWirePayload(payload);
+  }
+  catch (caught) { showError((caught as Error).message); }
+  finally { refreshPending=false; }
+}
+
+if ("EventSource" in window) {
+  const events=new EventSource("/api/admin/events");
+  events.addEventListener("state",event=>void applyWirePayload(JSON.parse((event as MessageEvent<string>).data) as AdminWirePayload).catch(caught=>showError((caught as Error).message)));
+  events.addEventListener("tick",event=>{
+    if (!last) return;
+    const update=JSON.parse((event as MessageEvent<string>).data) as AdminTickPayload;
+    last.state.simMinute=update.simMinute; last.ticksPerSecond=update.ticksPerSecond;
+    const points=new Map(update.bandits.map(bandit=>[`${bandit.teamId}:${bandit.banditId}`,bandit.currentPoint]));
+    for (const bandit of last.state.bandits) {
+      const point=points.get(`${bandit.teamId}:${bandit.banditId}`);
+      if (point) bandit.currentPoint=point; else delete bandit.currentPoint;
+    }
+    patch(last);
+  });
+} else {
+  void refresh();
+  setInterval(()=>void refresh(),2_000);
+}

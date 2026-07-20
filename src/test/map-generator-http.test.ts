@@ -70,11 +70,12 @@ test("admin start locks the previewed map and speeds, then replay restores them"
 
     const startResponse=await fetch(`${base}/api/admin/action`,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({mapPreviewId:selectedMapId,...speeds,action:"start",requestId:"start-generated"})});
     assert.equal(startResponse.status,200);
-    const state=await (await fetch(`${base}/api/admin/state`)).json() as {state:{phase:string;map:{id:string;defaultBaseNodeId:string};config:{speedKmPerHour:typeof speeds};stations:Array<{kind:string;nodeId:string}>}};
+    const state=await (await fetch(`${base}/api/admin/state`)).json() as {mapId:string;state:{phase:string;config:{speedKmPerHour:typeof speeds};stations:Array<{kind:string;nodeId:string}>}};
+    const appliedMap=await (await fetch(`${base}/api/map/${encodeURIComponent(state.mapId)}`)).json() as {id:string;defaultBaseNodeId:string};
     assert.equal(state.state.phase,"running");
-    assert.equal(state.state.map.id,preview.map.id);
+    assert.equal(appliedMap.id,preview.map.id);
     assert.deepEqual(state.state.config.speedKmPerHour,speeds);
-    assert.ok(state.state.stations.filter(station=>station.kind==="base").every(station=>station.nodeId===state.state.map.defaultBaseNodeId));
+    assert.ok(state.state.stations.filter(station=>station.kind==="base").every(station=>station.nodeId===appliedMap.defaultBaseNodeId));
     const latePreview=await fetch(`${base}/api/admin/map/preview`,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(settings)});
     assert.equal(latePreview.status,400);
     const lateApply=await fetch(`${base}/api/admin/map/apply`,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({...settings,requestId:"late-map"})});

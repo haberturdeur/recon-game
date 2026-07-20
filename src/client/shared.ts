@@ -1,4 +1,4 @@
-import type { Bait, DetectionPoint, MatchState, Mission, Point, RoadMap, Station, TeamConfig, TeamView, TrajectorySegment } from "../domain/types.js";
+import type { Bait, BanditJourney, DetectionPoint, MatchState, Mission, Point, RoadMap, Station, TeamConfig, TeamView, TrajectorySegment } from "../domain/types.js";
 import { edgeGeometry, mapGridLayout, pointAlongEdge } from "../domain/graph.js";
 
 export function storyTime(totalMinutes: number): string {
@@ -31,6 +31,18 @@ export async function api<T>(url: string, init?: RequestInit): Promise<T> {
   return body;
 }
 
+const mapCache=new Map<string,Promise<RoadMap>>();
+
+export function mapById(mapId:string):Promise<RoadMap> {
+  let pending=mapCache.get(mapId);
+  if (!pending) {
+    pending=api<RoadMap>(`/api/map/${encodeURIComponent(mapId)}`);
+    mapCache.set(mapId,pending);
+    pending.catch(()=>mapCache.delete(mapId));
+  }
+  return pending;
+}
+
 function pointAlong(map: RoadMap, segments: TrajectorySegment[], minute: number) {
   const segment = segments.find((item) => minute >= item.startMinute && minute <= item.endMinute);
   const selected = segment ?? (minute < (segments[0]?.startMinute ?? 0) ? segments[0] : segments.at(-1));
@@ -49,7 +61,7 @@ function mapDisplayDimension(map: RoadMap): number {
 }
 
 export function mapSvg(input: {
-  map:RoadMap;stations:Station[];teams?:TeamConfig[];baits?:Bait[];routes?:Array<string[]|MapRoute>;selectedNode?:string;adminState?:MatchState;ticksPerSecond?:number;
+  map:RoadMap;stations:Station[];teams?:TeamConfig[];baits?:Bait[];routes?:Array<string[]|MapRoute>;selectedNode?:string;adminState?:AdminLiveState;ticksPerSecond?:number;
 }): string {
   const { map } = input;
   const {minX,minY,maxX,maxY}=mapGridLayout(map);
@@ -302,13 +314,13 @@ export function detectionCurveSvg(center:Point,curve:DetectionPoint[],color:stri
   return `<defs><radialGradient id="${gradientId}" gradientUnits="userSpaceOnUse" cx="${center.x}" cy="${center.y}" r="${maximum}">${stops}</radialGradient></defs><circle class="detection-range" cx="${center.x}" cy="${center.y}" r="${maximum}" fill="url(#${gradientId})"/>${boundaries}`;
 }
 
-export function adminOverlaySvg(state: MatchState,ticksPerSecond=1): string {
+export function adminOverlaySvg(state: AdminLiveState,ticksPerSecond=1): string {
   const map=state.map;
   const size=mapDisplayDimension(map)/145;
   const camp = map.nodes.find((node) => node.id === state.campNodeId)!;
   const campMark = `<path data-map-marker class="camp" d="M${camp.x-size},${camp.y+size} L${camp.x},${camp.y-size*1.3} L${camp.x+size},${camp.y+size} Z"><title>Tábor banditů</title></path>`;
   const bandits = state.bandits.map((journey) => {
-    const point=pointAlong(map,journey.segments,state.simMinute); if (!point) return "";
+    const point=journey.currentPoint; if (!point) return "";
     const teamIndex=Math.max(0,state.teams.findIndex(team=>team.id===journey.teamId));
     const team=state.teams[teamIndex]; const radius=size*Math.max(.33,.78-teamIndex*.09);
     const progress=Math.round(Math.max(0,Math.min(1,(state.simMinute-journey.startsAtMinute)/(journey.endsAtMinute-journey.startsAtMinute||1)))*100);
@@ -412,5 +424,10 @@ export function enableMapNavigation(container: HTMLElement): void {
 }
 
 export type OrganizerContext = { teamId: string };
-export type AdminPayload = { state: MatchState; ticksPerSecond: number; standings: Array<{ rank: number; teamId: string; encounteredAtMinute: number }> };
+export type AdminBanditView=Pick<BanditJourney,"teamId"|"banditId"|"index"|"destinationNodeId"|"startsAtMinute"|"endsAtMinute"|"baitId">&{currentPoint?:Point};
+export type AdminLiveState=Pick<MatchState,"id"|"phase"|"simMinute"|"config"|"teams"|"campNodeId"|"resourceStorageByTeam"|"stations"|"baits"|"units"|"missions">&{map:RoadMap;bandits:AdminBanditView[]};
+export type AdminPayload = { state:AdminLiveState;ticksPerSecond:number;standings:Array<{rank:number;teamId:string;encounteredAtMinute:number}> };
+export type AdminWirePayload = Omit<AdminPayload,"state">&{mapId:string;state:Omit<AdminLiveState,"map">};
+export type AdminTickPayload={simMinute:number;ticksPerSecond:number;bandits:Array<{teamId:string;banditId:string;currentPoint?:Point}>};
 export type TeamPayload = { state: TeamView };
+export type TeamWirePayload = {mapId:string;state:Omit<TeamView,"map">};

@@ -1,8 +1,13 @@
 import type { Bait, DomainEvent, MatchState, Mission, Report, Station, Unit, BanditJourney, Discovery, BufferedObservation, GameConfig, RoadMap } from "./types.js";
 import { defaultEconomyConfig, normalizeResourceState, spendResources } from "./resources.js";
+import { expandBanditJourney, type CompactBanditJourney } from "./bandit-journey.js";
 
 function resourceStorageForTeam(state:MatchState,teamId:string):MatchState["resourceStorage"] {
   return state.resourceStorageByTeam?.[teamId]??state.resourceStorage;
+}
+
+function expandedBandit(state:MatchState,journey:CompactBanditJourney):BanditJourney {
+  return expandBanditJourney(journey,state.map,state.config.speedKmPerHour.bandit,state.config.banditPauseMinutes);
 }
 
 export function applyEvent(current: MatchState | undefined, event: DomainEvent): MatchState {
@@ -90,11 +95,12 @@ export function applyEvent(current: MatchState | undefined, event: DomainEvent):
     case "outpost.activated": state.stations.push(structuredClone((event.payload as { station: Station }).station)); break;
     case "bait.activated": state.baits.push(structuredClone((event.payload as {bait:Bait}).bait)); break;
     case "bait.assigned": {
-      const payload=event.payload as {baitId:string;journey:BanditJourney};
+      const payload=event.payload as {baitId:string;journey:CompactBanditJourney};
+      const journey=expandedBandit(state,payload.journey);
       const bait=state.baits.find(candidate=>candidate.id===payload.baitId);
       if (bait) { bait.status="consumed"; bait.consumedAtMinute=event.simMinute; }
-      state.bandits=state.bandits.filter(candidate=>candidate.teamId!==payload.journey.teamId||candidate.banditId!==payload.journey.banditId);
-      state.bandits.push(structuredClone(payload.journey));
+      state.bandits=state.bandits.filter(candidate=>candidate.teamId!==journey.teamId||candidate.banditId!==journey.banditId);
+      state.bandits.push(journey);
       break;
     }
     case "resources.deposited": {
@@ -126,15 +132,15 @@ export function applyEvent(current: MatchState | undefined, event: DomainEvent):
       break;
     }
     case "bandit.journeyStarted": {
-      const journey = structuredClone((event.payload as { journey: BanditJourney }).journey);
+      const journey=expandedBandit(state,(event.payload as {journey:CompactBanditJourney}).journey);
       state.bandits = state.bandits.filter((candidate) => candidate.teamId !== journey.teamId || candidate.banditId !== journey.banditId);
       state.bandits.push(journey);
       break;
     }
     case "bandit.journeysReplaced": {
-      const payload=event.payload as {banditId:string;journeys:BanditJourney[]};
+      const payload=event.payload as {banditId:string;journeys:CompactBanditJourney[]};
       state.bandits=state.bandits.filter(candidate=>candidate.banditId!==payload.banditId);
-      state.bandits.push(...structuredClone(payload.journeys));
+      state.bandits.push(...payload.journeys.map(journey=>expandedBandit(state,journey)));
       break;
     }
     case "bandit.removed": {
