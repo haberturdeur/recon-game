@@ -27,6 +27,10 @@ test("LAN HTTP surface separates admin and team projections and accepts orders",
     assert.match(crossroadsHtml,/\/api\/world\/depo-mux/);
     for (const team of exampleTeams()) assert.match(crossroadsHtml,new RegExp(`/game/${team.id}`));
     assert.equal((await fetch(`${base}/admin`)).status,200);
+    assert.equal((await fetch(`${base}/assets/admin.js`)).status,200);
+    const browserResources=await fetch(`${base}/domain/resources.js`);
+    assert.equal(browserResources.status,200,"every browser-side admin import must be served");
+    assert.match(await browserResources.text(),/progressiveResourceCost/);
     assert.equal((await fetch(`${base}/game/modra`)).status,200);
     const initialAdminResponse=await fetch(`${base}/api/admin/state`);
     const initialAdminText=await initialAdminResponse.text();

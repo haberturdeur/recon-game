@@ -230,7 +230,7 @@ export function createReconServer(runtime: MatchRuntime, options: { newGameTeams
         const contents = await readFile(path.join(currentDirectory, "..", "client", `${asset[1]}.js`));
         response.writeHead(200, { "content-type":"text/javascript; charset=utf-8", "cache-control":"no-store" }); response.end(contents); return;
       }
-      const domainAsset=url.pathname.match(/^\/domain\/(graph|map-config)\.js$/);
+      const domainAsset=url.pathname.match(/^\/domain\/(graph|map-config|resources)\.js$/);
       if (domainAsset) {
         const contents=await readFile(path.join(currentDirectory,"..","domain",`${domainAsset[1]}.js`));
         response.writeHead(200,{"content-type":"text/javascript; charset=utf-8","cache-control":"no-store"}); response.end(contents); return;
