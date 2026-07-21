@@ -81,6 +81,10 @@ test("LAN HTTP surface separates admin and team projections and accepts orders",
     assert.match(adminAsset,/Návnada: zdarma/);
     assert.match(adminAsset,/Strážní věž/);
     assert.doesNotMatch(adminAsset,/Hláska|hláska/);
+    assert.match(adminAsset,/scout-currency[^>]*value=\"5\"/);
+    assert.match(adminAsset,/scout-multiplier[^>]*value=\"1\.15\"/);
+    assert.match(adminAsset,/tower-multiplier[^>]*value=\"1\.4\"/);
+    assert.doesNotMatch(adminAsset,/team-resource-storage|Sklady týmů|Otevřít USB hub skladů/);
     const adminPage=await (await fetch(`${base}/admin`)).text();
     assert.match(adminPage,/\.print-price-card/);
     assert.match(adminPage,/\.print-detection-legend \{ display:none; \}/,"the detection reference must not overlay the printed map");

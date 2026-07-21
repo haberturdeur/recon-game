@@ -5,7 +5,6 @@ import {progressiveResourceCost} from "../domain/resources.js";
 import type { Mission, Point, ResourceStorage, RoadMap, SourceType, Station } from "../domain/types.js";
 
 const resourceKinds:Array<keyof ResourceStorage>=["provisions","silver","hide","lumber"];
-const resourceLabels:Record<keyof ResourceStorage,string>={provisions:"Zásoby",silver:"Stříbro",hide:"Kůže",lumber:"Řezivo"};
 
 const app = document.querySelector<HTMLDivElement>("#app")!;
 let last: AdminPayload | undefined;
@@ -22,7 +21,6 @@ const hiddenMissionRouteIds=new Set<string>();
 let adminRouteSignature="";
 let highlightedMissionRoute="";
 let banditActionPending=false;
-let storageRosterSignature="";
 
 const range=(label:string,key:string,minimum:number,maximum:number,step:number,value:number,unit="",scale=1)=>`<label>${label}<span class="range-control"><input data-map-option="${key}" data-output-unit="${unit}" data-output-scale="${scale}" type="range" min="${minimum}" max="${maximum}" step="${step}" value="${value}"><output data-map-output="${key}">${value*scale}${unit}</output></span></label>`;
 
@@ -41,26 +39,24 @@ app.innerHTML = `<div class="admin-shell">
   <button class="secondary" data-action="newGame">Nová hra</button>
   <label>Rychlost simulace<select id="tps">${[0.25,0.5,1,2,5,10,20,50].map(value=>`<option value="${value}">${value} TPS</option>`).join("")}</select></label>
 </div></div></details>
-<details class="admin-panel" id="economy-controls" open><summary>Sklad a hospodářství</summary><div class="admin-panel-content">
-  <h3>Sklady týmů</h3><p class="muted compact">Stav hlásí fyzické DEPO. Server pouze rezervuje a požaduje výdej surovin při rozkazu.</p>
-  <div id="team-resource-storage" class="depo-device-grid"></div>
-  <div class="actions"><a class="button-link" href="/depo-mux" target="_blank" rel="noopener">Otevřít USB hub skladů</a></div>
+<details class="admin-panel" id="economy-controls" open><summary>Hospodářství</summary><div class="admin-panel-content">
+  <p class="muted compact">Ceny dalších nákupů rostou pro každý tým a typ zvlášť. Výsledná cena se zaokrouhluje na celé suroviny.</p>
   <h3>Cena jednorázové jednotky</h3><div class="speed-control-grid">
-    <label>Průzkumník<input data-economy="scout-currency" type="number" min="0" step="1"></label>
-    <label>Patrola<input data-economy="patrol-currency" type="number" min="0" step="1"></label>
+    <label>Průzkumník<input data-economy="scout-currency" type="number" min="0" step="1" value="5"></label>
+    <label>Patrola<input data-economy="patrol-currency" type="number" min="0" step="1" value="6"></label>
   </div>
   <h3>Cena strážní věže</h3><div class="speed-control-grid">
-    <label>Kůže<input data-economy="tower-hide" type="number" min="0" step="1"></label>
-    <label>Řezivo<input data-economy="tower-lumber" type="number" min="0" step="1"></label>
+    <label>Kůže<input data-economy="tower-hide" type="number" min="0" step="1" value="8"></label>
+    <label>Řezivo<input data-economy="tower-lumber" type="number" min="0" step="1" value="6"></label>
   </div>
   <h3>Násobení dalších nákupů</h3><div class="speed-control-grid">
-    <label>Průzkumník<input data-economy="scout-multiplier" type="number" min="1" max="10" step="0.05"></label>
-    <label>Patrola<input data-economy="patrol-multiplier" type="number" min="1" max="10" step="0.05"></label>
-    <label>Strážní věž<input data-economy="tower-multiplier" type="number" min="1" max="10" step="0.05"></label>
+    <label>Průzkumník<input data-economy="scout-multiplier" type="number" min="1" max="10" step="0.05" value="1.15"></label>
+    <label>Patrola<input data-economy="patrol-multiplier" type="number" min="1" max="10" step="0.05" value="1.2"></label>
+    <label>Strážní věž<input data-economy="tower-multiplier" type="number" min="1" max="10" step="0.05" value="1.4"></label>
   </div>
   <h3>Zásoby na kilometr</h3><div class="speed-control-grid">
-    <label>Průzkumník<input data-economy="scout-travel" type="number" min="0" max="1000" step="0.01"></label>
-    <label>Patrola<input data-economy="patrol-travel" type="number" min="0" max="1000" step="0.01"></label>
+    <label>Průzkumník<input data-economy="scout-travel" type="number" min="0" max="1000" step="0.01" value="0.03"></label>
+    <label>Patrola<input data-economy="patrol-travel" type="number" min="0" max="1000" step="0.01" value="0.04"></label>
   </div>
   <p class="muted compact">Změny lze uložit i během rozehrané hry. Již potvrzené rozkazy si ponechají původní cenu.</p>
   <div class="actions"><button id="save-economy">Uložit ceny</button><span id="economy-status" class="muted"></span></div>
@@ -260,23 +256,6 @@ async function saveEconomy() {
     document.querySelector("#economy-status")!.textContent="Ceny uloženy.";
     await refresh();
   } catch (caught) { showError((caught as Error).message); }
-}
-
-function renderTeamResourceStorage(state:AdminLiveState):void {
-  const container=document.querySelector<HTMLDivElement>("#team-resource-storage")!;
-  const signature=state.teams.map(team=>team.id).join("|");
-  if (signature!==storageRosterSignature) {
-    storageRosterSignature=signature;
-    container.innerHTML=state.teams.map(team=>`<article class="card" data-team-storage="${team.id}" style="border-left:8px solid ${team.color}"><h4>${team.displayName}</h4><div class="metrics">${resourceKinds.map(resource=>`<div><small>${resourceLabels[resource]}</small><strong data-storage-resource="${resource}">0</strong></div>`).join("")}</div></article>`).join("");
-  }
-  for (const team of state.teams) {
-    const card=container.querySelector<HTMLElement>(`[data-team-storage="${team.id}"]`)!;
-    const storage=state.resourceStorageByTeam[team.id];
-    if (!storage) continue;
-    for (const resource of resourceKinds) {
-      card.querySelector<HTMLElement>(`[data-storage-resource="${resource}"]`)!.textContent=String(storage[resource]);
-    }
-  }
 }
 
 type GenerationSettings={seed:string;widthKm:number;heightKm:number;gridSize:number;poiCount:number;centerDensityBias:number;thirdConnectionRatio:number;loopRatio:number;lakeCount:number;mountainCount:number;forestCount:number;roadReuse:number;forestCost:number};
@@ -670,7 +649,6 @@ function patch(payload: AdminPayload) {
     for (const [key,value] of Object.entries(values)) document.querySelector<HTMLInputElement>(`[data-economy=${key}]`)!.value=String(value);
     economyControlsInitialized=true;
   }
-  renderTeamResourceStorage(state);
   renderSpeedEstimates();
   populateDetectionTeams(payload);
   renderDetectionPreview();
