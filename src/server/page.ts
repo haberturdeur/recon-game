@@ -165,25 +165,26 @@ code { background:#e8dfca; padding:.1rem .3rem; border-radius:3px; }
   body { print-color-adjust:exact; -webkit-print-color-adjust:exact; }
   .admin-shell { page:map-single; position:fixed; inset:0; width:287mm; height:200mm; overflow:hidden; background:white; }
   .admin-topbar,.admin-setup-toggle,.admin-sidebar,.admin-error { display:none !important; }
-  .admin-map { position:absolute; inset:0 0 22mm 0; width:auto; }
+  .admin-map { position:absolute; inset:0 0 30mm 0; width:auto; }
   .admin-map svg.map { display:block; width:100%; height:100%; min-height:0; max-height:none; border:0; border-radius:0; background:white; }
-  .print-detection-legend { display:block; pointer-events:none; }
+  .print-detection-legend { display:none; }
   .print-detection-legend-background { fill:#fffaf0; fill-opacity:.88; stroke:#514b3f; stroke-width:.35mm; vector-effect:non-scaling-stroke; }
   .print-detection-circle { stroke-width:.45mm; vector-effect:non-scaling-stroke; }
   .print-detection-heading,.print-detection-label { font-family:system-ui,sans-serif; paint-order:stroke; stroke:#fffaf0; stroke-width:.7mm; stroke-linejoin:round; }
   .print-detection-heading { fill:#29251d; font-weight:750; }
   .admin-attribution { position:absolute; right:2mm; bottom:1mm; display:block; max-width:none; padding:1mm; background:#fffffff0; color:#29251d; text-align:right; }
   .admin-attribution a { color:inherit; text-decoration:none; }
-  .print-price-card { position:absolute; z-index:12; left:2mm; bottom:1mm; display:grid; grid-template-columns:auto auto; gap:.5mm 4mm; min-width:100mm; padding:1.5mm 2mm; border:0.35mm solid #514b3f; border-radius:2mm; background:#fffaf0; color:#29251d; font-size:7.5pt; line-height:1.25; box-shadow:none; }
-  .print-price-card strong { grid-column:1/-1; display:block; margin:0; font-size:9pt; }
-  .print-price-card span { display:block; white-space:nowrap; }
+  .print-price-card { position:absolute; z-index:12; left:2mm; right:2mm; bottom:5mm; display:grid; grid-template-columns:minmax(0,2fr) minmax(0,1fr); gap:4mm; height:23mm; overflow:hidden; box-sizing:border-box; padding:1.5mm 2mm; border:0.35mm solid #514b3f; border-radius:2mm; background:#fffaf0; color:#29251d; font-size:7pt; line-height:1.18; box-shadow:none; }
+  .print-reference-section { display:flex; min-width:0; flex-direction:column; gap:.4mm; }
+  .print-price-card strong { display:block; margin:0 0 .3mm; font-size:8.5pt; }
+  .print-price-card span { display:block; min-width:0; white-space:normal; overflow-wrap:anywhere; }
   body[data-print-mode="tiled"] .admin-shell { display:none !important; }
   body[data-print-mode="tiled"] .print-map-atlas { display:block; }
   .print-map-sheet { page:map-tile; position:relative; width:200mm; height:287mm; overflow:hidden; break-after:page; background:white; }
   .print-map-sheet:last-child { break-after:auto; }
-  .print-map-sheet svg.map { display:block; width:100%; height:265mm; min-height:0; border:0; border-radius:0; background:white; }
+  .print-map-sheet svg.map { display:block; width:100%; height:245mm; min-height:0; border:0; border-radius:0; background:white; }
   .print-map-sheet .admin-attribution { max-width:60%; }
-  .print-map-sheet .print-price-card { max-width:75%; }
+  .print-map-sheet .print-price-card { grid-template-columns:1fr; gap:1.5mm; height:34mm; font-size:6.8pt; }
 }
 `;
 

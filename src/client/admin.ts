@@ -1,4 +1,4 @@
-import { adminOverlaySvg, api, baitsSvg, detectionCurveSvg, enableMapNavigation, highlightMapRoute, mapAttributionHtml, mapById, mapSvg, missionTypeCs, phaseCs, printDetectionLegendSvg, realSecondsCs, routesSvg, stationsSvg, storyTime, syncMissionRouteList, type AdminBanditView, type AdminLiveState, type AdminPayload, type AdminTickPayload, type AdminWirePayload, type MapRoute } from "./shared.js";
+import { adminOverlaySvg, api, baitsSvg, detectionCurveSvg, enableMapNavigation, highlightMapRoute, mapAttributionHtml, mapById, mapSvg, missionTypeCs, phaseCs, realSecondsCs, routesSvg, stationsSvg, storyTime, syncMissionRouteList, type AdminBanditView, type AdminLiveState, type AdminPayload, type AdminTickPayload, type AdminWirePayload, type MapRoute } from "./shared.js";
 import { createRequestId } from "./request-id.js";
 import { baseRoundTripKm, defaultMovementSpeedsForMap, defaultRoundTripRealMinutes } from "../domain/map-config.js";
 import {progressiveResourceCost} from "../domain/resources.js";
@@ -153,19 +153,21 @@ function printPriceMarkup(state:AdminLiveState):string {
   const multiplier=(value:number)=>value.toFixed(2).replace(".",",");
   const unitCurve=(type:"scout"|"patrol")=>Array.from({length:6},(_,index)=>progressiveResourceCost(economy.unitCosts[type],economy.priceMultipliers[type],index).currency??0).join(" → ");
   const towerCurve=Array.from({length:3},(_,index)=>{const cost=progressiveResourceCost(economy.towerCost,economy.priceMultipliers.tower,index);return `${cost.hide??0}/${cost.lumber??0}`;}).join(" → ");
-  return `<strong>Ceník</strong>`+
+  const maximumRange=(type:SourceType)=>Math.max(0,...state.config.defaultDetectionCurves[type].map(point=>point.distanceKm));
+  return `<section class="print-reference-section"><strong>Ceník</strong>`+
     `<span>Průzkumníci: ${unitCurve("scout")}… stříbra (×${multiplier(economy.priceMultipliers.scout)}) + ${amount(state.config.scoutTravelCostPerKm,"zásob/km")}</span>`+
     `<span>Patroly: ${unitCurve("patrol")}… stříbra (×${multiplier(economy.priceMultipliers.patrol)}) + ${amount(state.config.patrolTravelCostPerKm,"zásob/km")}</span>`+
     `<span>Hlásky (kůže/řezivo): ${towerCurve}… (×${multiplier(economy.priceMultipliers.tower)})</span>`+
-    `<span>Návnada: zdarma · pořadí nákupů se počítá zvlášť pro každý tým</span>`;
+    `<span>Návnada: zdarma · pořadí nákupů se počítá zvlášť pro každý tým</span></section>`+
+    `<section class="print-reference-section"><strong>Dosah pozorování</strong>`+
+    `<span>Základna ${maximumRange("base")} km · hláska ${maximumRange("outpost")} km</span>`+
+    `<span>Průzkumník ${maximumRange("scout")} km · patrola ${maximumRange("patrol")} km</span>`+
+    `<span>Uvedený dosah je v měřítku mapy; pravděpodobnost klesá se vzdáleností.</span></section>`;
 }
 
 function printActiveMap(mode:"single"|"tiled"="single"):void {
   const svg=document.querySelector<SVGSVGElement>("#admin-map svg.map");
   if (!svg) return;
-  svg.querySelector("[data-print-detection-legend]")?.remove();
-  const printedMap=previewMap??last?.state.map;
-  if (printedMap&&last) svg.insertAdjacentHTML("beforeend",printDetectionLegendSvg(printedMap,last.state.config.defaultDetectionCurves));
   const currentViewBox=svg.getAttribute("viewBox");
   const fullViewBox=svg.dataset.fullViewBox;
   if (fullViewBox) svg.setAttribute("viewBox",fullViewBox);
@@ -197,7 +199,6 @@ function printActiveMap(mode:"single"|"tiled"="single"):void {
     }
   }
   const restore=()=>{
-    svg.querySelector("[data-print-detection-legend]")?.remove();
     if (currentViewBox===null) svg.removeAttribute("viewBox"); else svg.setAttribute("viewBox",currentViewBox);
     atlas.replaceChildren();
     delete document.body.dataset.printMode;
