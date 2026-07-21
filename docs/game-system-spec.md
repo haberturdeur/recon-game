@@ -559,7 +559,7 @@ Each team owns one physical DEPO chest. Its persistent counters are
 `provisions`, `silver`, `hide`, and `lumber`. Travel consumes provisions;
 each dispatched unit consumes its current silver price; bait consumes its fixed
 silver price plus one-way travel provisions; outpost construction consumes
-hides and lumber. Prices progress independently per team and purchase type,
+silver, hides, and lumber. Prices progress independently per team and purchase type,
 rounded to the nearest whole resource: scouts by 1.15×, patrols by 1.20×, and
 outposts by 1.40× after every purchase. Admins may change base costs,
 multipliers, and per-kilometre travel costs during any match phase. Existing
@@ -569,12 +569,20 @@ The validated 90-minute target profile starts each physical chest with 15
 provisions and 15 silver. Its defaults are 36 bandits; scout prices of
 5, 6, 7, 8, 9, 10 silver; patrol prices of 6, 7, 9, 10, 12 silver; travel rates
 of 0.03/0.04 provisions per kilometre; bait priced at 5 silver plus one-way
-travel at the scout provisions rate; outpost prices of 30/20, 42/28, and 59/39
-hide/lumber; and a 35 km on-site scout confirmation radius. The printed map
+travel at the scout provisions rate; outpost prices of 15/30/20, 21/42/28, and
+29/59/39 silver/hide/lumber; and a 35 km on-site scout confirmation radius. The printed map
 price card lists these curves. Outposts are
 the expensive reconnaissance anchor: they search 25 km for the camp, detect
 bandits as far as 55 km, and extend deployment reach to three quarters of the
 central base's build radius (75 road km on the validated target map).
+
+The high-output mining profile keeps Strength as the exact capacity of each
+resource. Attempts begin every 3 seconds and Intelligence reduces the interval
+to 1 second. Success begins at 80%; Luck raises it by 5 percentage points per
+level to 100%. Agility expands a 60-second session by 15 seconds per level to
+120 seconds and reduces 30-second recovery by 5 seconds per level to zero. The
+validated physical loop uses three runners per team and about 15 seconds of
+one-way movement between DEPO and the mining area.
 
 Depo boxes do not join the LAN. They connect by USB serial to an organizer PC
 and speak the line-oriented `RECON/1` protocol. The organizer opens

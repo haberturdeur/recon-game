@@ -78,7 +78,7 @@ test("systematic coverage chains outposts before searching a distant camp",async
   assert.equal(summary.solveRate,1);
   assert.equal(summary.averageResourcesSpent.hide,72);
   assert.equal(summary.averageResourcesSpent.lumber,48);
-  assert.equal(summary.averageResourcesSpent.silver,5);
+  assert.equal(summary.averageResourcesSpent.silver,41);
 });
 
 test("report-led strategy has no artificial outpost-count limit",async()=>{

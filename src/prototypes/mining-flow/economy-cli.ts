@@ -9,9 +9,9 @@ const gameConfig=configForMap(map,map.defaultCampNodeId!,defaultConfig);
 gameConfig.banditCount=12;
 const miningConfig:MiningPrototypeConfig={
   teams:6,viablePlayersPerTeam:5,runnersPerTeam:3,durationSeconds:5_400,
-  oneWayTravelSeconds:60,depoSeconds:5,minesPerResource:3,trials:300,
+  oneWayTravelSeconds:15,depoSeconds:5,minesPerResource:3,trials:300,
   strength:1,intelligence:1,agility:1,luck:1,pityYield:false,balanceProfile:"candidate",
-  upgradePolicy:"balanced",upgradeMaxLevel:3,upgradeUntilSeconds:3_600,
+  upgradePolicy:"balanced",upgradeMaxLevel:10,upgradeUntilSeconds:5_400,
 };
 
 console.log("PROTOTYPE — mining + reconnaissance economy\nRunning target scenario…");

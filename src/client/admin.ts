@@ -48,6 +48,7 @@ app.innerHTML = `<div class="admin-shell">
     <label>Návnada<input data-economy="bait-currency" type="number" min="0" step="1" value="5"></label>
   </div>
   <h3>Cena strážní věže</h3><div class="speed-control-grid">
+    <label>Stříbro<input data-economy="tower-currency" type="number" min="0" step="1" value="15"></label>
     <label>Kůže<input data-economy="tower-hide" type="number" min="0" step="1" value="30"></label>
     <label>Řezivo<input data-economy="tower-lumber" type="number" min="0" step="1" value="20"></label>
   </div>
@@ -121,12 +122,12 @@ app.innerHTML = `<div class="admin-shell">
     <label>Počáteční stříbro<input data-simulation-start="silver" type="number" min="0" step="1" value="15"></label>
     <label>Počáteční kůže<input data-simulation-start="hide" type="number" min="0" step="1" value="0"></label>
     <label>Počáteční řezivo<input data-simulation-start="lumber" type="number" min="0" step="1" value="0"></label>
-    <label>Zásoby / min<input data-simulation-resource="provisions" value="0.15, 0.30" inputmode="decimal"></label>
-    <label>Stříbro / min<input data-simulation-resource="silver" value="0.15, 0.30" inputmode="decimal"></label>
-    <label>Kůže / min<input data-simulation-resource="hide" value="0.15, 0.30" inputmode="decimal"></label>
-    <label>Řezivo / min<input data-simulation-resource="lumber" value="0.15, 0.30" inputmode="decimal"></label>
+    <label>Zásoby / min<input data-simulation-resource="provisions" value="1.12, 6.69" inputmode="decimal"></label>
+    <label>Stříbro / min<input data-simulation-resource="silver" value="1.12, 6.99" inputmode="decimal"></label>
+    <label>Kůže / min<input data-simulation-resource="hide" value="1.12, 6.84" inputmode="decimal"></label>
+    <label>Řezivo / min<input data-simulation-resource="lumber" value="1.12, 6.78" inputmode="decimal"></label>
   </div>
-  <p class="muted compact">Výchozí hodnoty odpovídají fyzickému modelu: 15 zásob a 15 stříbra před začátkem a přibližně 0,15 zdroje/min bez vylepšení nebo 0,30 s vylepšováním karet. Tato rychlá obrazovka příjem vyhlazuje; přesná validační simulace používá skutečné časy příchodů do DEPO. Hodnoty v každém řádku oddělte čárkou; sloupce se spojí do scénářů. Navíc se vždy spustí kontrola s neomezenými zdroji.</p>
+  <p class="muted compact">Výchozí hodnoty odpovídají škálovanému fyzickému modelu: 15 zásob a 15 stříbra před začátkem, žádná počáteční kůže ani řezivo a přibližně 1,12 zdroje/min bez vylepšení nebo 6,7–7,0 s průběžným vylepšováním karet. Počítá se třemi běžci a asi 15 sekundami jedním směrem mezi DEPO a těžbou. Tato rychlá obrazovka příjem vyhlazuje; přesná validační simulace používá skutečné časy příchodů do DEPO. Hodnoty v každém řádku oddělte čárkou; sloupce se spojí do scénářů. Navíc se vždy spustí kontrola s neomezenými zdroji.</p>
   <div class="actions"><button id="run-simulation" disabled>Spustit simulaci</button><span id="simulation-status" class="muted"></span></div>
   <div id="simulation-results"></div>
 </div></details>
@@ -150,7 +151,7 @@ function printPriceMarkup(state:AdminLiveState):string {
   const amount=(value:number|undefined,label:string)=>`${value??0} ${label}`;
   const multiplier=(value:number)=>value.toFixed(2).replace(".",",");
   const unitCurve=(type:"scout"|"patrol")=>Array.from({length:6},(_,index)=>progressiveResourceCost(economy.unitCosts[type],economy.priceMultipliers[type],index).currency??0).join(" → ");
-  const towerCurve=Array.from({length:3},(_,index)=>{const cost=progressiveResourceCost(economy.towerCost,economy.priceMultipliers.tower,index);return `${cost.hide??0}/${cost.lumber??0}`;}).join(" → ");
+  const towerCurve=Array.from({length:3},(_,index)=>{const cost=progressiveResourceCost(economy.towerCost,economy.priceMultipliers.tower,index);return `${cost.currency??0}/${cost.hide??0}/${cost.lumber??0}`;}).join(" → ");
   const maximumRange=(type:SourceType)=>Math.max(0,...state.config.defaultDetectionCurves[type].map(point=>point.distanceKm));
   const ranges=[
     {type:"outpost" as const,label:"Strážní věž",color:"#596b35"},
@@ -166,7 +167,7 @@ function printPriceMarkup(state:AdminLiveState):string {
   return `<section class="print-reference-section"><strong>Ceník</strong>`+
     `<span>Průzkumníci: ${unitCurve("scout")}… stříbra (×${multiplier(economy.priceMultipliers.scout)}) + ${amount(state.config.scoutTravelCostPerKm,"zásob/km")}</span>`+
     `<span>Patroly: ${unitCurve("patrol")}… stříbra (×${multiplier(economy.priceMultipliers.patrol)}) + ${amount(state.config.patrolTravelCostPerKm,"zásob/km")}</span>`+
-    `<span>Strážní věže (kůže/řezivo): ${towerCurve}… (×${multiplier(economy.priceMultipliers.tower)})</span>`+
+    `<span>Strážní věže (stříbro/kůže/řezivo): ${towerCurve}… (×${multiplier(economy.priceMultipliers.tower)})</span>`+
     `<span>Návnada: ${amount(economy.baitCost.currency,"stříbra")} + ${amount(state.config.scoutTravelCostPerKm,"zásob/km")} jednosměrně · pořadí nákupů se počítá zvlášť pro každý tým</span></section>`+
     `<section class="print-reference-section"><strong>Dosah pozorování</strong>${rangeGraphic}</section>`;
 }
@@ -282,7 +283,7 @@ async function saveEconomy() {
       requestId:createRequestId(),
       unitCosts:{scout:{currency:economyValue("scout-currency")},patrol:{currency:economyValue("patrol-currency")}},
       baitCost:{currency:economyValue("bait-currency")},
-      towerCost:{hide:economyValue("tower-hide"),lumber:economyValue("tower-lumber")},
+      towerCost:{currency:economyValue("tower-currency"),hide:economyValue("tower-hide"),lumber:economyValue("tower-lumber")},
       priceMultipliers:{scout:economyValue("scout-multiplier"),patrol:economyValue("patrol-multiplier"),tower:economyValue("tower-multiplier")},
       scoutTravelProvisionsPerKm:economyValue("scout-travel"),
       patrolTravelProvisionsPerKm:economyValue("patrol-travel"),
@@ -681,6 +682,7 @@ function patch(payload: AdminPayload) {
       "scout-currency":state.config.economy.unitCosts.scout.currency??0,
       "patrol-currency":state.config.economy.unitCosts.patrol.currency??0,
       "bait-currency":state.config.economy.baitCost.currency??0,
+      "tower-currency":state.config.economy.towerCost.currency??0,
       "tower-hide":state.config.economy.towerCost.hide??0,
       "tower-lumber":state.config.economy.towerCost.lumber??0,
       "scout-multiplier":state.config.economy.priceMultipliers.scout,

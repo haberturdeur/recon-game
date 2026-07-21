@@ -45,7 +45,8 @@ event.
 8. Set simulation speed to **1 TPS** and bandit count to **36**. Confirm scout
    prices start 5/6/7/8/9/10 silver, patrol prices start 6/7/9/10/12 silver,
    travel rates are 0.03/0.04 provisions/km, bait costs 5 silver plus one-way
-   scout-rate travel, and outposts start at 30/20 then 42/28 hide/lumber.
+   scout-rate travel, and outposts start at 15/30/20 then 21/42/28
+   silver/hide/lumber.
    Confirm the curves appear in the printed price card and
    that the scout search radius is 35 km.
    The base deployment radius is map-scaled and should show 100 road km on the
@@ -54,6 +55,9 @@ event.
 9. Connect and assign every DEPO. Before starting, physically preload each team
    chest with exactly 15 provisions and 15 silver, no hide, and no lumber.
    Confirm the displayed team color and balance.
+   Arrange the mining loop for roughly 15 seconds of one-way movement between
+   the DEPO/play area and a mine; the validated high-output economy depends on
+   that short cadence.
 10. Open all six team URLs once. Confirm the correct team name/color and that no
    team can see the camp or bandits.
 11. Print maps and keep one spare organizer copy that may be marked by the GM.

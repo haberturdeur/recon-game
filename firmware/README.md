@@ -33,16 +33,15 @@ The mine applies independent linear modifiers from the four Gwenlian stats:
 | Stat | At 0 | At 255 |
 |---|---:|---:|
 | Strength | 0 of each resource | 255 of each resource |
-| Luck | 20% success | 80% success |
-| Agility | 30 s mining / 120 s recovery | 120 s mining / 30 s recovery |
+| Intelligence | 3 s between attempts | 1 s between attempts |
+| Luck | 80% success | 100% success |
+| Agility | 60 s mining / 30 s recovery | 120 s mining / no recovery |
 
-Mining attempts occur every 8 seconds. Intelligence has no mining effect. The
-Strength value is the per-resource carrying capacity: for example, capacity 5
+The Strength value is the per-resource carrying capacity: for example, capacity 5
 allows the card to hold 5 provisions, 5 silver, 5 hides, and 5 lumber at once.
 
 Every successful tick is committed immediately through the inactive resource
-bank. A completed session that produced nothing receives one resource
-before recovery begins. Partial sessions and recovery deadlines are retained in
+bank. Sessions may produce nothing; there is no pity award. Partial sessions and recovery deadlines are retained in
 RAM for the 32 most recently seen card UIDs, so removing and immediately
 re-presenting a card does not reset its session.
 

@@ -23,10 +23,10 @@ MiningParameters mining_parameters(const MiningStats &stats) {
     const uint32_t agility_levels = upgrade_levels(stats.agility);
     const uint32_t luck_levels = upgrade_levels(stats.luck);
     return {
-        .tick_interval_ms = std::max<uint32_t>(3'000, 8'000 - std::min<uint32_t>(5'000, 1'000 * intelligence_levels)),
-        .session_duration_ms = std::min<uint32_t>(120'000, 30'000 + 5'000 * agility_levels),
-        .recovery_duration_ms = std::max<uint32_t>(30'000, 120'000 - std::min<uint32_t>(90'000, 10'000 * agility_levels)),
-        .success_per_10000 = static_cast<uint16_t>(std::min<uint32_t>(8'000, 3'000 + 1'000 * luck_levels)),
+        .tick_interval_ms = std::max<uint32_t>(1'000, 3'000 - std::min<uint32_t>(2'000, 1'000 * intelligence_levels)),
+        .session_duration_ms = std::min<uint32_t>(120'000, 60'000 + 15'000 * agility_levels),
+        .recovery_duration_ms = std::max<uint32_t>(0, 30'000 - std::min<uint32_t>(30'000, 5'000 * agility_levels)),
+        .success_per_10000 = static_cast<uint16_t>(std::min<uint32_t>(10'000, 8'000 + 500 * luck_levels)),
         .carry_capacity = stats.strength,
     };
 }

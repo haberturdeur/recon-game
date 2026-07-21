@@ -56,7 +56,7 @@ const deploy200Radius50Cheap=(config:GameConfig)=>{deploy200Radius45Cheap(config
 const selectedOutpostProfile=(config:GameConfig)=>{
   config.banditCount=36;
   config.economy.unitCosts.scout={currency:5}; config.economy.unitCosts.patrol={currency:6};
-  config.economy.towerCost={hide:30,lumber:20};
+  config.economy.towerCost={currency:15,hide:30,lumber:20};
   config.scoutTravelCostPerKm=.03; config.patrolTravelCostPerKm=.04;
   config.scoutSiteCampSearchKm=35; config.outpostCampSearchKm=25;
 };
@@ -160,9 +160,9 @@ const trials=Math.max(1,Math.min(30,Number(process.env.RECON_TUNING_TRIALS??6)))
 const seed=process.env.RECON_TUNING_SEED??"target-run-tuning";
 const miningBase:MiningPrototypeConfig={
   teams:6,viablePlayersPerTeam:5,runnersPerTeam:3,durationSeconds:5_400,
-  oneWayTravelSeconds:60,depoSeconds:5,minesPerResource:3,trials,
+  oneWayTravelSeconds:15,depoSeconds:5,minesPerResource:3,trials,
   strength:1,intelligence:1,agility:1,luck:1,pityYield:false,balanceProfile:"candidate",
-  upgradePolicy:"none",upgradeMaxLevel:3,upgradeUntilSeconds:3_600,
+  upgradePolicy:"none",upgradeMaxLevel:10,upgradeUntilSeconds:5_400,
 };
 const schedulesByPolicy=new Map<MiningPrototypeConfig["upgradePolicy"],ResourceDeposit[][]>();
 function schedules(policy:MiningPrototypeConfig["upgradePolicy"]):ResourceDeposit[][] {
@@ -191,8 +191,8 @@ for (const hypothesis of selected) {
 console.clear();
 console.log(`PROTOTYPE — report-led tuning, ${trials} matched camp placements`);
 console.log(`Map: ${mapSource}; ${map.nodes.filter(node=>node.kind==="poi").length-1} non-base POI candidates`);
-console.log("Income: normal candidate firmware, three runners, exact DEPO arrival times\n");
-console.log("hypothesis                    solve median   p90 missns clues rank/list failRank fail U/R/L spent P/S/H/L  left P/S/H/L");
+console.log(`Income: scaled candidate firmware, ${miningBase.runnersPerTeam} runners, exact DEPO arrival times\n`);
+console.log("hypothesis                    solve median   p90 missns towers clues rank/list failRank fail U/R/L spent P/S/H/L  left P/S/H/L");
 for (const {hypothesis,summary,details} of rows.sort((a,b)=>b.summary.solveRate-a.summary.solveRate||(a.summary.p90RealMinutes??Infinity)-(b.summary.p90RealMinutes??Infinity))) {
   const median=summary.medianRealMinutes===null?"—":summary.medianRealMinutes.toFixed(1);
   const p90=summary.p90RealMinutes===null?"—":summary.p90RealMinutes.toFixed(1);
@@ -203,6 +203,7 @@ for (const {hypothesis,summary,details} of rows.sort((a,b)=>b.summary.solveRate-
   const failureKinds=[failures.filter(detail=>!detail.campReachable).length,failures.filter(detail=>detail.campReachable&&detail.campReserved).length,failures.filter(detail=>detail.campReachable&&!detail.campReserved).length].join("/");
   const failureRanks=failures.flatMap(detail=>detail.finalCampRank===null?[]:[detail.finalCampRank]);
   const failureRank=failureRanks.length?(failureRanks.reduce((sum,value)=>sum+value,0)/failureRanks.length).toFixed(1):"—";
-  console.log(`${hypothesis.name.padEnd(29)} ${(summary.solveRate*100).toFixed(0).padStart(3)}% ${median.padStart(6)} ${p90.padStart(5)} ${summary.averageMissions.toFixed(1).padStart(6)} ${summary.averageBanditReportsUsed.toFixed(1).padStart(5)} ${inference.padStart(9)} ${failureRank.padStart(8)} ${failureKinds.padStart(10)} ${spent.padStart(13)} ${remaining.padStart(13)}`);
+  const towers=(details.reduce((sum,detail)=>sum+detail.reportLedOutpostsBuilt,0)/details.length).toFixed(1);
+  console.log(`${hypothesis.name.padEnd(29)} ${(summary.solveRate*100).toFixed(0).padStart(3)}% ${median.padStart(6)} ${p90.padStart(5)} ${summary.averageMissions.toFixed(1).padStart(6)} ${towers.padStart(6)} ${summary.averageBanditReportsUsed.toFixed(1).padStart(5)} ${inference.padStart(9)} ${failureRank.padStart(8)} ${failureKinds.padStart(10)} ${spent.padStart(13)} ${remaining.padStart(13)}`);
 }
 console.log("\nValidation target: ≥90% solved, p90 safely below 90 min, usually 2–6 evidence-driven missions.");

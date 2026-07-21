@@ -88,10 +88,10 @@ function parameters(config:MiningPrototypeConfig,stats:Stats) {
     yieldBase:5,yieldBonusRolls:Math.max(0,stats.luck-1),yieldBonusChance:.3,
   };
   if (config.balanceProfile==="candidate") return {
-    tickIntervalSeconds:Math.max(3,8-Math.max(0,stats.intelligence-1)),
-    sessionSeconds:Math.min(120,30+5*Math.max(0,stats.agility-1)),
-    recoverySeconds:Math.max(30,120-10*Math.max(0,stats.agility-1)),
-    success:Math.min(.8,.3+.1*Math.max(0,stats.luck-1)),
+    tickIntervalSeconds:Math.max(1,3-Math.max(0,stats.intelligence-1)),
+    sessionSeconds:Math.min(120,60+15*Math.max(0,stats.agility-1)),
+    recoverySeconds:Math.max(0,30-5*Math.max(0,stats.agility-1)),
+    success:Math.min(1,.8+.05*Math.max(0,stats.luck-1)),
     capacity:stats.strength,
     yieldBase:1,yieldBonusRolls:0,yieldBonusChance:0,
   };

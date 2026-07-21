@@ -12,12 +12,12 @@ mining stats and only the counters belonging to the active mine type.
 
 Successful mining ticks write resources transactionally to Gwenlian's
 world-specific area. Strength is the capacity of each individual resource.
-Intelligence removes one second from the eight-second interval between mining
-attempts per level, capped at a three-second interval.
-Luck starts at a 30% success probability and adds ten percentage points per
-level up to 80%. Agility adds five seconds to the 30-second mining session and
-removes ten seconds from the 120-second recovery per level, capped at a
-120-second session and 30-second recovery. A session may finish without
+Intelligence removes one second from the three-second interval between mining
+attempts per level, capped at a one-second interval.
+Luck starts at an 80% success probability and adds five percentage points per
+level up to 100%. Agility adds fifteen seconds to the 60-second mining session
+and removes five seconds from the 30-second recovery per level, capped at a
+120-second session and zero recovery. A session may finish without
 producing a resource; there is no guaranteed pity yield.
 
 ```sh

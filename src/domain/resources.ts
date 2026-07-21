@@ -16,7 +16,7 @@ export const defaultEconomyConfig = (): EconomyConfig => ({
     patrol: { currency: 6 },
   },
   baitCost: { currency: 5 },
-  towerCost: { hide: 30, lumber: 20 },
+  towerCost: { currency: 15, hide: 30, lumber: 20 },
   priceMultipliers:{scout:1.15,patrol:1.2,tower:1.4},
 });
 

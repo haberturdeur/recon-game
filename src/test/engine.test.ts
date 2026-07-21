@@ -34,7 +34,7 @@ test("default teams use the six configured Czech colors",()=>{
   assert.equal(defaultConfig.scoutTravelCostPerKm,.03);
   assert.equal(defaultConfig.patrolTravelCostPerKm,.04);
   assert.deepEqual(defaultEconomyConfig(),{
-    unitCosts:{scout:{currency:5},patrol:{currency:6}},baitCost:{currency:5},towerCost:{hide:30,lumber:20},
+    unitCosts:{scout:{currency:5},patrol:{currency:6}},baitCost:{currency:5},towerCost:{currency:15,hide:30,lumber:20},
     priceMultipliers:{scout:1.15,patrol:1.2,tower:1.4},
   });
   assert.deepEqual(exampleTeams().map(team=>[team.id,team.color,team.displayName]),[
@@ -87,9 +87,9 @@ test("prices progress independently for each team and purchase type",async()=>{
   assert.equal(engine.quotePatrol("modra","base-modra",["S1"]).resourceCost.currency,7);
 
   const firstTowerQuote=engine.quoteConstruction("modra","base-modra","E1");
-  assert.deepEqual(firstTowerQuote.resourceCost,{hide:30,lumber:20});
+  assert.deepEqual(firstTowerQuote.resourceCost,{currency:15,hide:30,lumber:20});
   const outpost=await engine.dispatchConstruction("modra","base-modra","E1");
-  assert.deepEqual(engine.quoteConstruction("modra",outpost.id,"E2").resourceCost,{hide:42,lumber:28});
+  assert.deepEqual(engine.quoteConstruction("modra",outpost.id,"E2").resourceCost,{currency:21,hide:42,lumber:28});
 });
 
 test("DEPO chest syncs reserve orders until physical withdrawals are confirmed",async()=>{

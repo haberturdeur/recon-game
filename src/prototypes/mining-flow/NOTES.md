@@ -6,6 +6,10 @@ session/recovery behavior?
 
 Confirmed scenario:
 
+> The original 60-second travel and low-output results below are historical.
+> Current balance validation uses a 15-second one-way mining loop and the
+> scaled firmware coefficients documented later in this file.
+
 - 60 seconds is the estimated one-way travel between the play area and any mine.
 - Each player has one card, initially Strength/Intelligence/Agility/Luck 1/1/1/1.
 - Each team normally sends three of its five fully viable players as runners.
@@ -40,6 +44,8 @@ Initial result from 250 deterministic trials:
 
 Chosen no-pity candidate balance:
 
+> Superseded by the high-output revision below.
+
 - Strength retains per-resource carrying capacity.
 - Intelligence removes one second from the eight-second attempt interval per
   level, capped at three seconds.
@@ -57,6 +63,22 @@ Still missing before integration with the reconnaissance simulator:
 - Enchanter count and typical interaction duration.
 - Starting chest resources and intended live prices.
 - A policy for deciding between upgrades, mining, and returning to team play.
+
+High-output revision:
+
+- Strength remains the exact per-resource capacity.
+- Attempts start every 3 seconds; Intelligence reduces that to 1 second.
+- Success starts at 80%; Luck adds 5 percentage points per level to 100%.
+- Sessions start at 60 seconds; Agility adds 15 seconds per level to 120.
+  Recovery starts at 30 seconds and falls by 5 seconds per level to zero.
+- The current target run uses three runners, a 15-second one-way loop, five
+  seconds at DEPO, and upgrades through level 10 throughout the 90-minute game.
+- In 300 mining trials this yields about 1.12 of each resource per team-minute
+  without upgrades. Balanced upgrades yield 6.69 provisions, 6.99 silver,
+  6.84 hide, and 6.78 lumber per team-minute after their costs.
+- With an outpost price of 15 silver, 30 hide, and 20 lumber, three independent
+  30-camp batches solved 30/30, 30/30, and 29/30. Their p90 discovery times
+  were 37.8, 37.5, and 30.3 minutes, with 4.2–4.6 missions on average.
 
 Inflated-economy experiment:
 

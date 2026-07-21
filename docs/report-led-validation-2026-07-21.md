@@ -4,6 +4,19 @@
 > Strength-capacity enchantment price have since been replaced; rerun this
 > validation before treating its solve rates as evidence for current defaults.
 
+## Current high-output revision
+
+The current profile retains the 15-provisions/15-silver opening chest and zero
+opening hide/lumber. Mining uses three runners, a 15-second one-way loop, and
+the scaled firmware coefficients. Outposts cost 15 silver, 30 hide, and 20
+lumber before the 1.40 multiplier.
+
+Three 30-camp batches (`fast-loop-a`, `fast-loop-b`, and `fast-loop-c`) solved
+30/30, 30/30, and 29/30. Their median discovery times were 13.2, 18.2, and 16.9
+minutes; p90 values were 37.8, 37.5, and 30.3 minutes; and mean mission counts
+were 4.6, 4.5, and 4.2. This is 89/90 solved overall. The deliberately generous
+late economy may leave teams with substantial unused resources.
+
 ## Decision
 
 Use the report-led strategy and target-game defaults below for the first live

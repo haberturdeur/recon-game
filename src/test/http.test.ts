@@ -84,6 +84,7 @@ test("LAN HTTP surface separates admin and team projections and accepts orders",
     assert.doesNotMatch(adminAsset,/Hláska|hláska/);
     assert.match(adminAsset,/scout-currency[^>]*value=\"5\"/);
     assert.match(adminAsset,/scout-multiplier[^>]*value=\"1\.15\"/);
+    assert.match(adminAsset,/tower-currency[^>]*value=\"15\"/);
     assert.match(adminAsset,/tower-multiplier[^>]*value=\"1\.4\"/);
     assert.doesNotMatch(adminAsset,/team-resource-storage|Sklady týmů|Otevřít USB hub skladů/);
     const adminPage=await (await fetch(`${base}/admin`)).text();
