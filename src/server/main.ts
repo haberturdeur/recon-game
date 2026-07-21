@@ -31,8 +31,7 @@ const selectedConfig = configForMap(selectedMap, campNodeId, defaultConfig);
 await mkdir(dataDirectory, { recursive:true });
 
 let runtime: MatchRuntime;
-const savedMatches=await MatchStore.list(dataDirectory);
-const matchId=requestedMatchId??savedMatches[0]?.id;
+const matchId=await MatchStore.preferredMatchId(dataDirectory,requestedMatchId);
 let matchExists=false;
 if (matchId) {
   const selectedStore=new MatchStore(dataDirectory,matchId);
@@ -48,6 +47,7 @@ if (matchId&&matchExists) {
     config:selectedConfig, teams:exampleTeams(), campNodeId,
   });
 }
+await runtime.activate();
 runtime.startClock();
 const server = createReconServer(runtime,{newGameTeams:exampleTeams()});
 server.listen(port, "0.0.0.0", () => {

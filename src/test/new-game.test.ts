@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { defaultConfig, exampleTeams, syntheticMap } from "../domain/synthetic-map.js";
+import { MatchStore } from "../persistence/match-store.js";
 import { createReconServer } from "../server/http-server.js";
 import { MatchRuntime } from "../server/runtime.js";
 
@@ -109,4 +110,29 @@ test("admin start and new preparation create separate selectable match records",
     await new Promise<void>((resolve,reject)=>server.close(error=>error?reject(error):resolve()));
     await runtime.close();
   }
+});
+
+test("concurrent transitions from one source create only one archive",async()=>{
+  const directory=await mkdtemp(path.join(tmpdir(),"recon-concurrent-transition-"));
+  const runtime=await MatchRuntime.create(directory,{
+    id:"source-draft",seed:"source",map:syntheticMap,
+    config:{...structuredClone(defaultConfig),banditCount:0},teams:exampleTeams(),campNodeId:"E2",
+  });
+  await runtime.activate();
+  const input=(id:string)=>({
+    id,seed:id,map:syntheticMap,config:{...structuredClone(defaultConfig),banditCount:0},teams:exampleTeams(),campNodeId:"E2",
+  });
+  try {
+    const results=await Promise.allSettled([
+      runtime.createAndSwitch(input("candidate-one"),"transition-one",true,undefined,"source-draft"),
+      runtime.createAndSwitch(input("candidate-two"),"transition-two",true,undefined,"source-draft"),
+    ]);
+    assert.equal(results.filter(result=>result.status==="fulfilled").length,1);
+    const rejected=results.find((result):result is PromiseRejectedResult=>result.status==="rejected");
+    assert.match(String(rejected?.reason),/Active match changed during transition/);
+    const matches=await MatchStore.list(directory);
+    assert.equal(matches.length,2,"the source and exactly one created archive must remain");
+    assert.equal(matches.filter(match=>match.id.startsWith("candidate-")).length,1);
+    assert.equal(runtime.engine.state.phase,"running");
+  } finally { await runtime.close(); }
 });

@@ -1,5 +1,5 @@
 import { MatchEngine, type CreateMatchInput } from "../domain/engine.js";
-import { MatchStore, type StoredMapPreview, type StoredMatchSummary } from "../persistence/match-store.js";
+import { MatchStore, type StoredMapPreview, type StoredMatchSummary, type StoredRuntimeRegistry } from "../persistence/match-store.js";
 
 export class MatchRuntime {
   private timer: NodeJS.Timeout | undefined;
@@ -8,14 +8,13 @@ export class MatchRuntime {
   private closing: Promise<void> | undefined;
   private ticksPerSecond = 1;
   private readonly listeners=new Set<()=>void>();
-  private readonly transitionKeys=new Set<string>();
 
-  private constructor(private readonly dataDirectory:string, public engine: MatchEngine, public store: MatchStore) {}
+  private constructor(private readonly dataDirectory:string, public engine: MatchEngine, public store: MatchStore, private runtimeRegistry:StoredRuntimeRegistry) {}
 
   static async create(dataDirectory: string, input: CreateMatchInput): Promise<MatchRuntime> {
     const store = new MatchStore(dataDirectory, input.id);
     const engine = await MatchEngine.create(input, (event) => store.append(event));
-    const runtime = new MatchRuntime(dataDirectory,engine, store);
+    const runtime = new MatchRuntime(dataDirectory,engine,store,await MatchStore.readRuntimeRegistry(dataDirectory));
     await runtime.snapshot();
     return runtime;
   }
@@ -24,7 +23,7 @@ export class MatchRuntime {
     const store = new MatchStore(dataDirectory, matchId);
     const loaded = await store.load();
     const engine = MatchEngine.recover(loaded.state, (event) => store.append(event), loaded.lastSequence);
-    const runtime = new MatchRuntime(dataDirectory,engine, store);
+    const runtime = new MatchRuntime(dataDirectory,engine,store,await MatchStore.readRuntimeRegistry(dataDirectory));
     runtime.lastSnapshotSequence = loaded.lastSequence;
     if (engine.state.phase === "running") await engine.pause();
     await runtime.snapshot();
@@ -64,28 +63,39 @@ export class MatchRuntime {
     };
     return [current,...matches.filter(match=>match.id!==current.id)];
   }
-  hasTransitionRequest(requestId:string):boolean {
-    return this.transitionKeys.has(requestId)||this.engine.state.processedIdempotencyKeys.includes(requestId);
+
+  transitionResult(requestId:string):string|undefined {
+    return Object.hasOwn(this.runtimeRegistry.transitions,requestId)?this.runtimeRegistry.transitions[requestId]:undefined;
   }
 
-  async switchTo(matchId:string,requestId:string):Promise<void> {
-    if (this.transitionKeys.has(requestId)||this.engine.state.id===matchId) return;
-    this.transitionKeys.add(requestId);
-    try {
+  async activate():Promise<void> {
+    await this.persistRuntimeSelection(this.engine.state.id);
+  }
+
+  async switchTo(matchId:string,requestId:string):Promise<string> {
+    const sourceMatchId=this.engine.state.id;
+    return this.runTransition(async()=>{
+      const previous=this.transitionResult(requestId);
+      if (previous) return previous;
+      if (this.engine.state.id!==sourceMatchId) throw new Error("Active match changed during transition");
+      if (sourceMatchId===matchId) { await this.persistRuntimeSelection(matchId,requestId); return matchId; }
       const replacement=await MatchRuntime.load(this.dataDirectory,matchId);
-      await this.replace(replacement);
-    } catch (error) { this.transitionKeys.delete(requestId); throw error; }
+      await this.adopt(replacement,requestId);
+      return matchId;
+    });
   }
 
-  async createAndSwitch(input:CreateMatchInput,requestId:string,start:boolean,preview?:StoredMapPreview):Promise<void> {
-    if (this.transitionKeys.has(requestId)||this.engine.state.processedIdempotencyKeys.includes(requestId)) return;
-    this.transitionKeys.add(requestId);
-    try {
+  async createAndSwitch(input:CreateMatchInput,requestId:string,start:boolean,preview?:StoredMapPreview,sourceMatchId=this.engine.state.id):Promise<string> {
+    return this.runTransition(async()=>{
+      const previous=this.transitionResult(requestId);
+      if (previous) return previous;
+      if (this.engine.state.id!==sourceMatchId) throw new Error("Active match changed during transition");
       const replacement=await MatchRuntime.create(this.dataDirectory,{...input,idempotencyKey:requestId});
       if (preview) await replacement.store.writeMapPreview(preview);
       if (start) await replacement.execute(engine=>engine.start());
-      await this.replace(replacement);
-    } catch (error) { this.transitionKeys.delete(requestId); throw error; }
+      await this.adopt(replacement,requestId);
+      return input.id;
+    });
   }
 
   subscribe(listener:()=>void):()=>void {
@@ -119,23 +129,35 @@ export class MatchRuntime {
     await this.snapshot();
   }
 
-  private async enqueue(operation: () => Promise<void>): Promise<void> {
-    const next=this.queue.then(async()=>{await operation();this.notify();});
+  private async enqueue<T>(operation: () => Promise<T>): Promise<T> {
+    let result!:T;
+    const next=this.queue.then(async()=>{result=await operation();this.notify();});
     this.queue = next.catch(() => undefined);
-    return next;
+    await next;
+    return result;
   }
 
-  private async replace(replacement:MatchRuntime):Promise<void> {
+  private async runTransition<T>(operation:()=>Promise<T>):Promise<T> {
     const restartClock=this.timer!==undefined;
     this.stopClock();
-    await this.enqueue(async()=>{
-      if (this.engine.state.phase==="running") await this.engine.pause();
-      await this.snapshot();
-      this.engine=replacement.engine;
-      this.store=replacement.store;
-      this.lastSnapshotSequence=replacement.lastSnapshotSequence;
-    });
-    if (restartClock) this.startClock();
+    try { return await this.enqueue(operation); }
+    finally { if (restartClock&&!this.closing) this.startClock(); }
+  }
+
+  private async adopt(replacement:MatchRuntime,requestId:string):Promise<void> {
+    if (this.engine.state.phase==="running") await this.engine.pause();
+    await this.snapshot();
+    await this.persistRuntimeSelection(replacement.engine.state.id,requestId);
+    this.engine=replacement.engine;
+    this.store=replacement.store;
+    this.lastSnapshotSequence=replacement.lastSnapshotSequence;
+  }
+
+  private async persistRuntimeSelection(matchId:string,requestId?:string):Promise<void> {
+    const transitions={...this.runtimeRegistry.transitions,...(requestId?{[requestId]:matchId}:{})};
+    const registry:StoredRuntimeRegistry={schemaVersion:1,activeMatchId:matchId,transitions};
+    await MatchStore.writeRuntimeRegistry(this.dataDirectory,registry);
+    this.runtimeRegistry=registry;
   }
 
   private notify():void {

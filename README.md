@@ -57,7 +57,10 @@ switches between them, and creates a separate persisted match whenever
 **Spustit hru** is clicked. **Nová příprava** creates a draft without
 overwriting an active or completed match. `RECON_DATA_DIR` and `PORT` remain
 server settings. `RECON_MATCH_ID` is retained only as a boot-time compatibility
-override; normal match selection happens in the UI.
+override; normal match selection happens in the UI. The selected match and
+completed start/new/load requests are stored in a small runtime registry, so a
+restart reopens the same archive and cannot repeat an already completed match
+transition.
 
 On startup, an existing running match is recovered in the paused state. The
 admin must explicitly resume it.

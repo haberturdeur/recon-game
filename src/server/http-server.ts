@@ -214,6 +214,7 @@ function czechError(error: unknown): string {
     "DEPO chest already belongs to a different team":"Tato truhla DEPO už patří jinému týmu.",
     "Chest revision conflict":"Truhla ohlásila rozdílný obsah se stejnou revizí.",
     "The DEPO chest is authoritative":"Stav skladu určuje fyzická truhla DEPO.",
+    "Active match changed during transition":"Aktivní hra se mezitím změnila. Opakujte požadavek.",
   };
   return translations[message] ?? message;
 }
@@ -258,8 +259,8 @@ export function createReconServer(runtime: MatchRuntime, options: { newGameTeams
       }
       if (url.pathname==="/api/admin/matches/load"&&request.method==="POST") {
         const data=await body(request);
-        await runtime.switchTo(requiredString(data,"matchId"),requiredString(data,"requestId"));
-        json(response,200,{ok:true,matchId:runtime.engine.state.id}); return;
+        const matchId=await runtime.switchTo(requiredString(data,"matchId"),requiredString(data,"requestId"));
+        json(response,200,{ok:true,matchId}); return;
       }
       if (url.pathname === "/api/admin/map/preview" && request.method === "GET") {
         if (runtime.engine.state.phase!=="draft") throw new Error("Expected match phase draft");
@@ -385,9 +386,11 @@ export function createReconServer(runtime: MatchRuntime, options: { newGameTeams
           runtime.setTicksPerSecond(Number(data.ticksPerSecond));
           json(response, 200, { ok:true }); return;
         }
-        if ((action==="start"||action==="newGame")&&runtime.hasTransitionRequest(requestId)) {
-          json(response,200,{ok:true,matchId:runtime.engine.state.id}); return;
+        if (action==="start"||action==="newGame") {
+          const previousMatchId=runtime.transitionResult(requestId);
+          if (previousMatchId) { json(response,200,{ok:true,matchId:previousMatchId}); return; }
         }
+        const sourceMatchId=runtime.engine.state.id;
         const storedPreview=action==="start"&&"mapPreviewId" in data?await runtime.store.readMapPreview():undefined;
         if ("mapPreviewId" in data&&(!storedPreview||storedPreview.map.id!==requiredString(data,"mapPreviewId"))) throw new Error("Stored map preview not found");
         if (action==="start") {
@@ -412,20 +415,20 @@ export function createReconServer(runtime: MatchRuntime, options: { newGameTeams
             };
           }
           if (banditCount!==undefined) config.banditCount=banditCount;
-          await runtime.createAndSwitch({
+          const matchId=await runtime.createAndSwitch({
             id:newMatchId("game"),seed:randomUUID(),map,config,teams:state.teams,campNodeId,
             resourceChestByTeam:state.resourceChestByTeam,
-          },requestId,true,storedPreview);
-          json(response,200,{ok:true,matchId:runtime.engine.state.id}); return;
+          },requestId,true,storedPreview,sourceMatchId);
+          json(response,200,{ok:true,matchId}); return;
         }
         if (action==="newGame") {
           const state=runtime.engine.state;
           const preview=await runtime.store.readMapPreview();
-          await runtime.createAndSwitch({
+          const matchId=await runtime.createAndSwitch({
             id:newMatchId("draft"),seed:randomUUID(),map:state.map,config:state.config,
             teams:options.newGameTeams??state.teams,campNodeId:state.campNodeId,
-          },requestId,false,preview);
-          json(response,200,{ok:true,matchId:runtime.engine.state.id}); return;
+          },requestId,false,preview,sourceMatchId);
+          json(response,200,{ok:true,matchId}); return;
         }
         await runtime.execute(async (engine) => {
           await engine.idempotent(requestId, async () => {
