@@ -58,10 +58,12 @@ test("admin start and new preparation create separate selectable match records",
     const resetSequence=runtime.engine.lastSequence;
     assert.equal((await action({action:"newGame",requestId:"new-game"})).status,200);
     assert.equal(runtime.engine.lastSequence,resetSequence,"retrying the reset request must be idempotent");
-    const matches=await (await fetch(`${base}/api/admin/matches`)).json() as {activeMatchId:string;matches:Array<{id:string;phase:string}>};
+    const matches=await (await fetch(`${base}/api/admin/matches`)).json() as {activeMatchId:string;matches:Array<{id:string;mapName:string;phase:string;createdAt:string}>};
     assert.equal(matches.activeMatchId,draftId);
     assert.equal(matches.matches.find(match=>match.id===startedId)?.phase,"ended");
     assert.equal(matches.matches.find(match=>match.id==="new-game")?.phase,"draft");
+    assert.equal(matches.matches.find(match=>match.id===startedId)?.mapName,syntheticMap.name);
+    assert.ok(matches.matches.every(match=>Number.isFinite(Date.parse(match.createdAt))));
     const loaded=await fetch(`${base}/api/admin/matches/load`,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({matchId:startedId,requestId:"load-ended"})});
     assert.equal(loaded.status,200);
     assert.equal(runtime.engine.state.id,startedId);

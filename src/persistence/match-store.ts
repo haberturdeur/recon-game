@@ -37,8 +37,10 @@ export interface StoredMapPreview {
 
 export interface StoredMatchSummary {
   id:string;
+  mapName:string;
   phase:MatchPhase;
   simMinute:number;
+  createdAt:string;
   updatedAt:string;
 }
 
@@ -74,8 +76,12 @@ export class MatchStore {
   async summary():Promise<StoredMatchSummary> {
     const snapshot=JSON.parse(await readFile(this.snapshotPath,"utf8")) as SnapshotFile;
     if (!snapshot.state||typeof snapshot.state.id!=="string"||typeof snapshot.state.simMinute!=="number") throw new Error("Invalid match snapshot");
-    const metadata=await stat(this.snapshotPath);
-    return {id:snapshot.state.id,phase:snapshot.state.phase,simMinute:snapshot.state.simMinute,updatedAt:metadata.mtime.toISOString()};
+    const [snapshotMetadata,eventMetadata]=await Promise.all([stat(this.snapshotPath),stat(this.eventPath)]);
+    const mapName=snapshot.schemaVersion===1?snapshot.state.map.name:(await this.loadMap(snapshot.mapRef)).name;
+    return {
+      id:snapshot.state.id,mapName,phase:snapshot.state.phase,simMinute:snapshot.state.simMinute,
+      createdAt:eventMetadata.birthtime.toISOString(),updatedAt:snapshotMetadata.mtime.toISOString(),
+    };
   }
 
   async append(event: DomainEvent): Promise<void> {

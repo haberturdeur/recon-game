@@ -169,9 +169,10 @@ The admin page uses one full-screen map for both preparation and the live
 omniscient view. Game controls and status use a collapsible left panel; map
 generation, movement settings, and simulation use a collapsible right panel.
 Map markers retain a minimum screen size when zooming out.
-While a match is in preparation, one panel contains **Generátor mapy**.
-Its default 500 POIs use a 301 × 301 routing grid, which gives dense maps more
-varied road geometry than the earlier coarse grid.
+While a match is in preparation, one panel contains **Generátor mapy**. Its
+validated defaults are 200 × 200 km, 40 POIs, routing grid 151, and seed
+`candidate-1`. The controls still support up to 500 POIs and grid 301 for larger
+or denser variants.
 Changing sliders does not run the expensive generator. **Vygenerovat mapu**
 explicitly creates and stores a new preview beside the match data; reopening the
 admin page restores that map and its settings. **Spustit hru** locks the stored

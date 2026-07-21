@@ -33,6 +33,7 @@ summary { cursor:pointer; font-weight:650; }
 .metrics { display:grid; grid-template-columns:repeat(auto-fit,minmax(105px,1fr)); gap:.5rem; margin:.75rem 0; }
 .match-manager { display:grid; grid-template-columns:minmax(0,1fr) minmax(12rem,2fr) auto; gap:.5rem; align-items:end; margin-top:.65rem; }
 .match-manager > span:first-child { align-self:center; overflow-wrap:anywhere; }
+.match-manager > span:first-child small { display:block; margin-top:.2rem; font-size:.75rem; }
 .match-manager label { margin:0; }
 .metrics>div { display:flex; flex-direction:column; gap:.2rem; padding:.65rem; border:1px solid #b8aa8d; border-radius:8px; background:#fffaf0; }
 .metrics small { color:#665d4d; }

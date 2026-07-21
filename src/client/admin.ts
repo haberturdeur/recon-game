@@ -39,7 +39,7 @@ app.innerHTML = `<div class="admin-shell">
   <button data-action="reveal">Odhalit výsledky</button>
   <button class="secondary" data-action="newGame">Nová příprava</button>
   <label>Rychlost simulace<select id="tps">${[0.25,0.5,1,2,5,10,20,50].map(value=>`<option value="${value}">${value} TPS</option>`).join("")}</select></label>
-</div><div class="match-manager"><span>Aktivní hra: <strong id="active-match-id"></strong></span><label>Uložené hry<select id="saved-match"></select></label><button id="load-match" class="secondary">Načíst</button><span id="match-status" class="muted"></span></div></div></details>
+</div><div class="match-manager"><span>Aktivní hra: <strong id="active-match-name"></strong><small id="active-match-detail" class="muted"></small></span><label>Uložené hry<select id="saved-match"></select></label><button id="load-match" class="secondary">Načíst</button><span id="match-status" class="muted"></span></div></div></details>
 <details class="admin-panel" id="economy-controls" open><summary>Hospodářství</summary><div class="admin-panel-content">
   <p class="muted compact">Ceny dalších nákupů rostou pro každý tým a typ zvlášť. Výsledná cena se zaokrouhluje na celé suroviny.</p>
   <h3>Cena jednorázové jednotky</h3><div class="speed-control-grid">
@@ -72,18 +72,18 @@ app.innerHTML = `<div class="admin-shell">
 <aside id="admin-setup-sidebar" class="admin-sidebar admin-setup-sidebar" aria-label="Nastavení mapy a simulace">
 <details class="admin-panel" id="map-workshop" open><summary>Generátor mapy</summary><div class="admin-panel-content">
   <p class="muted">Posuvníky připraví parametry; mapu změní až tlačítko „Vygenerovat mapu“. Poslední úspěšná mapa se uloží a spuštění hry ji uzamkne.</p>
-  <div class="seed-row"><label>Semínko mapy<input id="generator-seed" value="organic-demo" maxlength="80"></label><button class="secondary" id="new-seed">Jiná varianta</button></div>
+  <div class="seed-row"><label>Semínko mapy<input id="generator-seed" value="candidate-1" maxlength="80"></label><button class="secondary" id="new-seed">Jiná varianta</button></div>
   <div class="map-generator-grid">
-    ${range("Šířka krajiny","widthKm",80,1000,20,400," km")}
-    ${range("Výška krajiny","heightKm",80,1000,20,400," km")}
-    ${range("Počet významných míst","poiCount",0,500,1,500)}
+    ${range("Šířka krajiny","widthKm",80,1000,20,200," km")}
+    ${range("Výška krajiny","heightKm",80,1000,20,200," km")}
+    ${range("Počet významných míst","poiCount",0,500,1,40)}
     ${range("Hustota u středu","centerDensityBias",0,6,.1,2.2)}
     ${range("Množství okruhů","loopRatio",0,.75,.01,.32)}
     ${range("Třetí cesta u dvoucestných míst","thirdConnectionRatio",0,1,.05,.35," %",100)}
-    <label>Počet banditů<span class="range-control"><input id="bandit-count" type="range" min="0" max="500" step="1" value="120"><output id="bandit-count-output">120</output></span></label>
+    <label>Počet banditů<span class="range-control"><input id="bandit-count" type="range" min="0" max="500" step="1" value="36"><output id="bandit-count-output">36</output></span></label>
   </div>
   <details><summary>Terén a podoba cest</summary><div class="map-generator-grid">
-    ${range("Jemnost tras","gridSize",31,301,2,301)}
+    ${range("Jemnost tras","gridSize",31,301,2,151)}
     ${range("Jezera","lakeCount",0,8,1,3)}
     ${range("Hory","mountainCount",0,12,1,5)}
     ${range("Lesy","forestCount",0,24,1,11)}
@@ -115,7 +115,7 @@ app.innerHTML = `<div class="admin-shell">
   <div class="simulation-controls">
     <label>Parametry týmu<select id="simulation-team"></select></label>
     <label>Počet opakování pro každou sazbu<input id="simulation-trials" type="number" min="1" max="30" step="1" value="2"></label>
-    <label>Nejdelší hra<input id="simulation-duration" type="number" min="10" max="240" step="10" value="120"> reálných minut</label>
+    <label>Nejdelší hra<input id="simulation-duration" type="number" min="10" max="240" step="10" value="90"> reálných minut</label>
     <label>Počáteční zásoby<input data-simulation-start="provisions" type="number" min="0" step="1" value="15"></label>
     <label>Počáteční stříbro<input data-simulation-start="silver" type="number" min="0" step="1" value="15"></label>
     <label>Počáteční kůže<input data-simulation-start="hide" type="number" min="0" step="1" value="0"></label>
@@ -232,16 +232,24 @@ async function action(name: string) {
   }
 }
 
-interface MatchSummary {id:string;phase:AdminLiveState["phase"];simMinute:number;updatedAt:string}
+interface MatchSummary {id:string;mapName:string;phase:AdminLiveState["phase"];simMinute:number;createdAt:string;updatedAt:string}
+
+const matchDate=(value:string)=>new Intl.DateTimeFormat("cs-CZ",{dateStyle:"short",timeStyle:"short"}).format(new Date(value));
 
 async function refreshMatches():Promise<void> {
   const payload=await api<{activeMatchId:string;matches:MatchSummary[]}>("/api/admin/matches");
   const select=document.querySelector<HTMLSelectElement>("#saved-match")!;
   const selected=select.value;
-  select.innerHTML=payload.matches.map(match=>`<option value="${match.id}">${match.id} · ${phaseCs(match.phase)}</option>`).join("");
+  select.replaceChildren(...payload.matches.map(match=>{
+    const option=document.createElement("option"); option.value=match.id;
+    option.textContent=`${match.mapName} · ${matchDate(match.createdAt)} · ${phaseCs(match.phase)}`;
+    option.title=match.id; return option;
+  }));
   select.value=payload.matches.some(match=>match.id===selected)?selected:payload.activeMatchId;
   document.querySelector<HTMLButtonElement>("#load-match")!.disabled=!select.value||select.value===payload.activeMatchId;
-  document.querySelector<HTMLElement>("#active-match-id")!.textContent=payload.activeMatchId;
+  const active=payload.matches.find(match=>match.id===payload.activeMatchId);
+  document.querySelector<HTMLElement>("#active-match-name")!.textContent=active?.mapName??payload.activeMatchId;
+  document.querySelector<HTMLElement>("#active-match-detail")!.textContent=active?`${matchDate(active.createdAt)} · ${phaseCs(active.phase)} · ${active.id}`:payload.activeMatchId;
 }
 
 async function loadSelectedMatch():Promise<void> {

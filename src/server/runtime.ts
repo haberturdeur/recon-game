@@ -58,7 +58,8 @@ export class MatchRuntime {
     const matches=await MatchStore.list(this.dataDirectory);
     const active=matches.find(match=>match.id===this.engine.state.id);
     const current:StoredMatchSummary={
-      id:this.engine.state.id,phase:this.engine.state.phase,simMinute:this.engine.state.simMinute,
+      id:this.engine.state.id,mapName:this.engine.state.map.name,phase:this.engine.state.phase,simMinute:this.engine.state.simMinute,
+      createdAt:active?.createdAt??new Date().toISOString(),
       updatedAt:active?.updatedAt??new Date().toISOString(),
     };
     return [current,...matches.filter(match=>match.id!==current.id)];
