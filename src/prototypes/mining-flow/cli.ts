@@ -27,7 +27,7 @@ function render() {
   console.log(`card S/I/A/L          ${config.strength}/${config.intelligence}/${config.agility}/${config.luck}\n`);
   console.log(`pity yield            ${config.pityYield?"on":"off"}\n`);
   console.log(`balance profile       ${config.balanceProfile}\n`);
-  console.log(`upgrades              ${config.upgradePolicy}, card-capacity price, until ${config.upgradeUntilSeconds/60} min\n`);
+  console.log(`upgrades              ${config.upgradePolicy}, selected-stat-level price, until ${config.upgradeUntilSeconds/60} min\n`);
   console.log(`${bold}Expected result per team${reset}`);
   for (const kind of resourceKinds) console.log(`${kind.padEnd(12)} gross ${number(result.grossResourcesPerTeam[kind]).padStart(6)}  spent ${number(result.upgradeSpendPerTeam[kind]).padStart(6)}  chest ${number(result.resourcesPerTeam[kind]).padStart(6)}`);
   console.log(`total                 gross ${number(result.grossTotalPerTeam)}  chest ${number(result.totalPerTeam)}`);

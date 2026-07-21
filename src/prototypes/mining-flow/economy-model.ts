@@ -6,7 +6,7 @@
  *
  * Mining and reconnaissance are coupled through each runner's deterministic
  * DEPO arrival. Upgrade-first schedules pay the implemented on-card,
- * full-capacity price before the remainder becomes team income.
+ * selected-stat-level price before the remainder becomes team income.
  */
 
 import {simulatePlayers,type ResourceDeposit,type SimulationPolicy} from "../../domain/player-simulator.js";

@@ -107,6 +107,7 @@ export class MatchEngine {
     scoutTravelProvisionsPerKm:number;
   }): Promise<void> {
     for (const [type,cost] of Object.entries(input.economy.unitCosts)) validateResourceCost(cost,`${type} unit`);
+    validateResourceCost(input.economy.baitCost, "bait");
     validateResourceCost(input.economy.towerCost, "tower");
     if (Object.values(input.economy.priceMultipliers).some(value=>!Number.isFinite(value)||value<1||value>10)) throw new Error("Progressive price multipliers must be between 1 and 10");
     if (![input.patrolTravelProvisionsPerKm,input.scoutTravelProvisionsPerKm].every(rate=>Number.isFinite(rate)&&rate>=0&&rate<=1_000)) throw new Error("Unit travel rates are invalid");
@@ -294,9 +295,14 @@ export class MatchEngine {
   }
 
   async dispatchBait(teamId:string,originStationId:string,targetNodeId:string):Promise<Bait> {
-    this.constructionOrigin(teamId,originStationId,targetNodeId);
+    const station=this.constructionOrigin(teamId,originStationId,targetNodeId);
+    const route=shortestRoute(this.state.map,station.nodeId,targetNodeId);
+    const travelCost=Math.ceil(route.distanceKm*this.state.config.scoutTravelCostPerKm);
+    const resourceCost=addResourceCosts({provisions:travelCost},this.state.config.economy.baitCost);
+    const resourceSpend=allocateResourceCost(this.resourceStorageForTeam(teamId),resourceCost);
     const bait:Bait={id:this.newId("bait"),teamId,nodeId:targetNodeId,activeAtMinute:this.state.simMinute,status:"active"};
-    await this.commit("bait.built",{bait});
+    const withdrawal=this.resourceWithdrawal(bait.id,teamId,resourceSpend);
+    await this.commit("bait.built",{bait,resourceSpend,...(withdrawal?{withdrawal}:{})});
     await this.assignActiveBaits();
     return bait;
   }
@@ -304,7 +310,8 @@ export class MatchEngine {
   quoteBait(teamId:string,originStationId:string,targetNodeId:string):MissionQuote {
     const station=this.constructionOrigin(teamId,originStationId,targetNodeId);
     const route=shortestRoute(this.state.map,station.nodeId,targetNodeId);
-    return {routeNodeIds:route.nodeIds,startsAtMinute:this.state.simMinute,endsAtMinute:this.state.simMinute,totalDistanceKm:route.distanceKm,travelCost:0,resourceCost:{}};
+    const travelCost=Math.ceil(route.distanceKm*this.state.config.scoutTravelCostPerKm);
+    return {routeNodeIds:route.nodeIds,startsAtMinute:this.state.simMinute,endsAtMinute:this.state.simMinute,totalDistanceKm:route.distanceKm,travelCost,resourceCost:addResourceCosts({provisions:travelCost},this.state.config.economy.baitCost)};
   }
 
   async setReportStatus(teamId: string, reportId: string, status: "read" | "delivered"): Promise<void> {

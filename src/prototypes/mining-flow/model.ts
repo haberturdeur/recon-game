@@ -168,7 +168,7 @@ function buyOneUpgrade(config:MiningPrototypeConfig,runner:Runner,spent:Record<R
   for (const stat of choices) {
     const level=runner[stat];
     if (level>=config.upgradeMaxLevel) continue;
-    const cost=runner.strength;
+    const cost=level;
     const resource=upgradeResource[stat];
     if (cost===0||runner.resources[resource]<cost) continue;
     runner.resources[resource]-=cost; spent[resource]+=cost; runner[stat]+=1; upgrades[stat]+=1;

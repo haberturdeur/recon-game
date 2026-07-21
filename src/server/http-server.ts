@@ -297,6 +297,7 @@ export function createReconServer(runtime: MatchRuntime, options: { newGameTeams
         const multipliers=(rawMultipliers??{}) as Record<string,unknown>;
         const economy:EconomyConfig={
           unitCosts:{scout:resourceCost(values.scout,"scout unit cost"),patrol:resourceCost(values.patrol,"patrol unit cost")},
+          baitCost:data.baitCost===undefined?defaultEconomyConfig().baitCost:resourceCost(data.baitCost,"bait cost"),
           towerCost:resourceCost(data.towerCost,"tower cost"),
           priceMultipliers:{
             scout:multipliers.scout===undefined?defaults.scout:requiredNumber(multipliers,"scout",1,10),

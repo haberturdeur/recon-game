@@ -258,6 +258,9 @@ Final timed validation:
 
 Outpost-led 1 TPS revision:
 
+> Historical tuning result: the prices below predate the current 30/20 opening
+> outpost cost and selected-stat-level enchantment pricing.
+
 - Live validation now runs at 1 TPS. The map-scaled base deployment limit is
   100 road km on the fallback target map;
   an outpost extends reach by 75 road km (three quarters of the base radius,

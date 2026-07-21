@@ -86,6 +86,7 @@ export interface GameConfig {
 
 export interface EconomyConfig {
   unitCosts: Record<UnitType, ResourceCost>;
+  baitCost: ResourceCost;
   towerCost: ResourceCost;
   priceMultipliers: Record<UnitType | "tower", number>;
 }

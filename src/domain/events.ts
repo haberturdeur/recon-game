@@ -109,7 +109,13 @@ export function applyEvent(current: MatchState | undefined, event: DomainEvent):
       state.stations.push(structuredClone(payload.station));
       break;
     }
-    case "bait.built": state.baits.push(structuredClone((event.payload as {bait:Bait}).bait)); break;
+    case "bait.built": {
+      const payload=event.payload as {bait:Bait;resourceSpend?:Parameters<typeof spendResources>[1];withdrawal?:ResourceWithdrawal};
+      if (payload.resourceSpend) spendResources(resourceStorageForTeam(state,payload.bait.teamId),payload.resourceSpend);
+      if (payload.withdrawal) state.resourceWithdrawals.push(structuredClone(payload.withdrawal));
+      state.baits.push(structuredClone(payload.bait));
+      break;
+    }
     case "bait.assigned": {
       const payload=event.payload as {baitId:string;journey:CompactBanditJourney};
       const journey=expandedBandit(state,payload.journey);

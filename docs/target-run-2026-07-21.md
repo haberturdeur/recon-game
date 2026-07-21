@@ -44,8 +44,9 @@ event.
    map on event day.
 8. Set simulation speed to **1 TPS** and bandit count to **36**. Confirm scout
    prices start 5/6/7/8/9/10 silver, patrol prices start 6/7/9/10/12 silver,
-   travel rates are 0.03/0.04 provisions/km, and outposts start at 8/6 then
-   11/8 hide/lumber. Confirm the curves appear in the printed price card and
+   travel rates are 0.03/0.04 provisions/km, bait costs 5 silver plus one-way
+   scout-rate travel, and outposts start at 30/20 then 42/28 hide/lumber.
+   Confirm the curves appear in the printed price card and
    that the scout search radius is 35 km.
    The base deployment radius is map-scaled and should show 100 road km on the
    fallback target map; outposts deploy within 75 road km, three quarters of

@@ -24,9 +24,9 @@ struct EnchantmentOffer {
 
 // Stats and resources share the order strength/provisions,
 // intelligence/silver, agility/hide, luck/lumber. Each press adds one stat
-// point. Every upgrade costs the card's full per-resource carrying capacity,
-// which is its current Strength value.
-uint8_t enchantment_cost(uint8_t carry_capacity);
+// point. An upgrade costs the selected stat's current level, independent of
+// Strength and the other stats.
+uint8_t enchantment_cost(uint8_t current_level);
 std::array<EnchantmentOffer, 4> enchantment_offers(
     const std::array<uint8_t, 4> &stats,
     const std::array<uint8_t, 4> &resources);

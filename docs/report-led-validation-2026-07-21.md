@@ -1,5 +1,9 @@
 # Report-led strategy validation — 21 July 2026
 
+> Historical validation record. Its 8/6 opening outpost cost and the older
+> Strength-capacity enchantment price have since been replaced; rerun this
+> validation before treating its solve rates as evidence for current defaults.
+
 ## Decision
 
 Use the report-led strategy and target-game defaults below for the first live

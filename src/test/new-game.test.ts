@@ -21,7 +21,7 @@ test("admin start and new preparation create separate selectable match records",
   const action=(body:Record<string,unknown>)=>fetch(`${base}/api/admin/action`,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(body)});
   try {
     const economyResponse=await fetch(`${base}/api/admin/config/economy`,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({
-      requestId:"custom-economy",unitCosts:{scout:{currency:9},patrol:{currency:13}},towerCost:{hide:17,lumber:11},
+      requestId:"custom-economy",unitCosts:{scout:{currency:9},patrol:{currency:13}},baitCost:{currency:8},towerCost:{hide:17,lumber:11},
       priceMultipliers:{scout:1.25,patrol:1.35,tower:1.45},scoutTravelProvisionsPerKm:.08,patrolTravelProvisionsPerKm:.1,
     })});
     assert.equal(economyResponse.status,200);

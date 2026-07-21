@@ -97,10 +97,10 @@ card. It presents Strength, Intelligence, Agility, and Luck as touch buttons,
 greys out unaffordable or maxed choices, and shows each price against the
 resources currently carried by the card. Strength spends provisions,
 Intelligence spends silver, Agility spends hides, and Luck spends lumber. Each
-upgrade adds one stat point and costs the card's full per-resource carrying
-capacity, equal to its current Strength. Card writes are journaled so an
-interrupted upgrade resumes on the same card without charging twice. Cards with
-zero Strength cannot be enchanted.
+upgrade adds one stat point and costs the selected stat's current level,
+independent of Strength and the other stats. Card writes are journaled so an
+interrupted upgrade resumes on the same card without charging twice. A
+level-zero stat cannot be upgraded.
 
 A separate Card Initializer firmware forcibly prepares player cards without
 adding an overwrite mode to DEPO. It assigns persistent sequential player

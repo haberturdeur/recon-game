@@ -15,7 +15,8 @@ export const defaultEconomyConfig = (): EconomyConfig => ({
     scout: { currency: 5 },
     patrol: { currency: 6 },
   },
-  towerCost: { hide: 8, lumber: 6 },
+  baitCost: { currency: 5 },
+  towerCost: { hide: 30, lumber: 20 },
   priceMultipliers:{scout:1.15,patrol:1.2,tower:1.4},
 });
 
@@ -35,6 +36,7 @@ export function normalizeEconomyConfig(economy:EconomyConfig|undefined):EconomyC
       scout:normalizeCost(economy.unitCosts.scout),
       patrol:normalizeCost(economy.unitCosts.patrol),
     },
+    baitCost:normalizeCost(economy.baitCost??{currency:5}),
     towerCost:normalizeCost(economy.towerCost),
     priceMultipliers:{
       scout:economy.priceMultipliers?.scout??1.15,

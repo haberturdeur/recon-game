@@ -34,7 +34,7 @@ test("default teams use the six configured Czech colors",()=>{
   assert.equal(defaultConfig.scoutTravelCostPerKm,.03);
   assert.equal(defaultConfig.patrolTravelCostPerKm,.04);
   assert.deepEqual(defaultEconomyConfig(),{
-    unitCosts:{scout:{currency:5},patrol:{currency:6}},towerCost:{hide:8,lumber:6},
+    unitCosts:{scout:{currency:5},patrol:{currency:6}},baitCost:{currency:5},towerCost:{hide:30,lumber:20},
     priceMultipliers:{scout:1.15,patrol:1.2,tower:1.4},
   });
   assert.deepEqual(exampleTeams().map(team=>[team.id,team.color,team.displayName]),[
@@ -51,7 +51,7 @@ test("every mobile order charges the full unit price and construction is immedia
   const {engine}=await createEngine({banditCount:0});
   await engine.start();
   await engine.configureEconomy({
-    economy:{unitCosts:{scout:{currency:12},patrol:{currency:18}},towerCost:{hide:20,lumber:10},priceMultipliers:{scout:1,patrol:1,tower:1}},
+    economy:{unitCosts:{scout:{currency:12},patrol:{currency:18}},baitCost:{currency:7},towerCost:{hide:20,lumber:10},priceMultipliers:{scout:1,patrol:1,tower:1}},
     scoutTravelProvisionsPerKm:.12,patrolTravelProvisionsPerKm:.14,
   });
   const firstScout=await engine.dispatchScout("modra","base-modra","N1",1);
@@ -87,9 +87,9 @@ test("prices progress independently for each team and purchase type",async()=>{
   assert.equal(engine.quotePatrol("modra","base-modra",["S1"]).resourceCost.currency,7);
 
   const firstTowerQuote=engine.quoteConstruction("modra","base-modra","E1");
-  assert.deepEqual(firstTowerQuote.resourceCost,{hide:8,lumber:6});
+  assert.deepEqual(firstTowerQuote.resourceCost,{hide:30,lumber:20});
   const outpost=await engine.dispatchConstruction("modra","base-modra","E1");
-  assert.deepEqual(engine.quoteConstruction("modra",outpost.id,"E2").resourceCost,{hide:11,lumber:8});
+  assert.deepEqual(engine.quoteConstruction("modra",outpost.id,"E2").resourceCost,{hide:42,lumber:28});
 });
 
 test("DEPO chest syncs reserve orders until physical withdrawals are confirmed",async()=>{
@@ -332,14 +332,17 @@ test("an active bait redirects the next scheduled bandit once and is replayable"
   const matchingRed=engine.state.bandits.find(journey=>journey.teamId==="cervena"&&journey.banditId==="bandit-1")!;
   assert.equal(originalBlue.destinationNodeId,matchingRed.destinationNodeId);
   assert.deepEqual(originalBlue.routeNodeIds,matchingRed.routeNodeIds);
-  const bait=await engine.dispatchBait("modra","base-modra","C");
-  assert.equal(engine.quoteBait("cervena","base-cervena","C").travelCost,0);
+  assert.deepEqual(engine.quoteBait("modra","base-modra","E1").resourceCost,{provisions:1,currency:5});
+  const bait=await engine.dispatchBait("modra","base-modra","E1");
+  assert.deepEqual(engine.quoteBait("cervena","base-cervena","C").resourceCost,{currency:5});
+  assert.equal(engine.resourceStorageForTeam("modra").silver,250);
+  assert.equal(engine.resourceStorageForTeam("modra").provisions,254);
 
   const storedBait=engine.state.baits.find(candidate=>candidate.id===bait.id)!;
   const redirected=engine.state.bandits.find(journey=>journey.teamId==="modra"&&journey.banditId==="bandit-1")!;
   const untouched=engine.state.bandits.find(journey=>journey.teamId==="cervena"&&journey.banditId==="bandit-1")!;
   assert.equal(storedBait.status,"consumed");
-  assert.equal(redirected.destinationNodeId,"C");
+  assert.equal(redirected.destinationNodeId,"E1");
   assert.equal(redirected.baitId,storedBait.id);
   assert.equal(untouched.destinationNodeId,matchingRed.destinationNodeId);
   assert.equal(untouched.baitId,undefined);

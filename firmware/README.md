@@ -58,9 +58,9 @@ for at least ten seconds and any scrolling body has reached its final line.
 The Enchanter reads the four stat levels and displays one touch button for each
 upgrade. Strength costs provisions, Intelligence costs silver, Agility costs
 hides, and Luck costs lumber. A press raises the selected stat by one. Every
-upgrade costs the card's full per-resource carrying capacity (its current
-Strength value); zero-capacity, unaffordable, and maximum-level choices are
-greyed out. Payment and the stat update use the card's transactional banks, with an NVS journal
+upgrade costs the selected stat's current level, independent of Strength;
+zero-level, unaffordable, and maximum-level choices are greyed out. Payment and
+the stat update use the card's transactional banks, with an NVS journal
 allowing the same card to safely finish an operation interrupted by removal or
 power loss.
 

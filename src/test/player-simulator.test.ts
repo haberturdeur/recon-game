@@ -76,8 +76,8 @@ test("systematic coverage chains outposts before searching a distant camp",async
   });
   const summary=result.summaries[0]!;
   assert.equal(summary.solveRate,1);
-  assert.equal(summary.averageResourcesSpent.hide,19);
-  assert.equal(summary.averageResourcesSpent.lumber,14);
+  assert.equal(summary.averageResourcesSpent.hide,72);
+  assert.equal(summary.averageResourcesSpent.lumber,48);
   assert.equal(summary.averageResourcesSpent.silver,5);
 });
 
@@ -90,7 +90,7 @@ test("report-led strategy has no artificial outpost-count limit",async()=>{
   const config={...structuredClone(defaultConfig),banditCount:0,baseDeploymentKm:45,outpostDeploymentKm:34,scoutSiteCampSearchKm:0,outpostCampSearchKm:0};
   const result=await simulatePlayers({
     map,config,team:exampleTeams()[0]!,ticksPerSecond:1,trials:1,maxRealMinutes:10,
-    resourceIncomeScenarios:[emptyResourceStorage()],startingResources:{provisions:100,silver:100,hide:100,lumber:100},
+    resourceIncomeScenarios:[emptyResourceStorage()],startingResources:{provisions:500,silver:500,hide:500,lumber:500},
     includeUnlimitedResources:false,includeTrialDetails:true,policies:["report-led"],seed:"uncapped-chain",
   });
   assert.equal(result.summaries[0]!.solveRate,1);

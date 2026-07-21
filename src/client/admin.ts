@@ -45,10 +45,11 @@ app.innerHTML = `<div class="admin-shell">
   <h3>Cena jednorázové jednotky</h3><div class="speed-control-grid">
     <label>Průzkumník<input data-economy="scout-currency" type="number" min="0" step="1" value="5"></label>
     <label>Patrola<input data-economy="patrol-currency" type="number" min="0" step="1" value="6"></label>
+    <label>Návnada<input data-economy="bait-currency" type="number" min="0" step="1" value="5"></label>
   </div>
   <h3>Cena strážní věže</h3><div class="speed-control-grid">
-    <label>Kůže<input data-economy="tower-hide" type="number" min="0" step="1" value="8"></label>
-    <label>Řezivo<input data-economy="tower-lumber" type="number" min="0" step="1" value="6"></label>
+    <label>Kůže<input data-economy="tower-hide" type="number" min="0" step="1" value="30"></label>
+    <label>Řezivo<input data-economy="tower-lumber" type="number" min="0" step="1" value="20"></label>
   </div>
   <h3>Násobení dalších nákupů</h3><div class="speed-control-grid">
     <label>Průzkumník<input data-economy="scout-multiplier" type="number" min="1" max="10" step="0.05" value="1.15"></label>
@@ -166,7 +167,7 @@ function printPriceMarkup(state:AdminLiveState):string {
     `<span>Průzkumníci: ${unitCurve("scout")}… stříbra (×${multiplier(economy.priceMultipliers.scout)}) + ${amount(state.config.scoutTravelCostPerKm,"zásob/km")}</span>`+
     `<span>Patroly: ${unitCurve("patrol")}… stříbra (×${multiplier(economy.priceMultipliers.patrol)}) + ${amount(state.config.patrolTravelCostPerKm,"zásob/km")}</span>`+
     `<span>Strážní věže (kůže/řezivo): ${towerCurve}… (×${multiplier(economy.priceMultipliers.tower)})</span>`+
-    `<span>Návnada: zdarma · pořadí nákupů se počítá zvlášť pro každý tým</span></section>`+
+    `<span>Návnada: ${amount(economy.baitCost.currency,"stříbra")} + ${amount(state.config.scoutTravelCostPerKm,"zásob/km")} jednosměrně · pořadí nákupů se počítá zvlášť pro každý tým</span></section>`+
     `<section class="print-reference-section"><strong>Dosah pozorování</strong>${rangeGraphic}</section>`;
 }
 
@@ -280,6 +281,7 @@ async function saveEconomy() {
     const data={
       requestId:createRequestId(),
       unitCosts:{scout:{currency:economyValue("scout-currency")},patrol:{currency:economyValue("patrol-currency")}},
+      baitCost:{currency:economyValue("bait-currency")},
       towerCost:{hide:economyValue("tower-hide"),lumber:economyValue("tower-lumber")},
       priceMultipliers:{scout:economyValue("scout-multiplier"),patrol:economyValue("patrol-multiplier"),tower:economyValue("tower-multiplier")},
       scoutTravelProvisionsPerKm:economyValue("scout-travel"),
@@ -678,6 +680,7 @@ function patch(payload: AdminPayload) {
     const values:Record<string,number>={
       "scout-currency":state.config.economy.unitCosts.scout.currency??0,
       "patrol-currency":state.config.economy.unitCosts.patrol.currency??0,
+      "bait-currency":state.config.economy.baitCost.currency??0,
       "tower-hide":state.config.economy.towerCost.hide??0,
       "tower-lumber":state.config.economy.towerCost.lumber??0,
       "scout-multiplier":state.config.economy.priceMultipliers.scout,

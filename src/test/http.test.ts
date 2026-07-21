@@ -78,7 +78,8 @@ test("LAN HTTP surface separates admin and team projections and accepts orders",
     assert.match(teamAsset,/Postavit návnadu/);
     const adminAsset=await (await fetch(`${base}/assets/admin.js`)).text();
     assert.match(adminAsset,/Ceník/);
-    assert.match(adminAsset,/Návnada: zdarma/);
+    assert.match(adminAsset,/Návnada:/);
+    assert.doesNotMatch(adminAsset,/Návnada: zdarma/);
     assert.match(adminAsset,/Strážní věž/);
     assert.doesNotMatch(adminAsset,/Hláska|hláska/);
     assert.match(adminAsset,/scout-currency[^>]*value=\"5\"/);
@@ -131,7 +132,7 @@ test("LAN HTTP surface separates admin and team projections and accepts orders",
     await fetch(`${base}/api/admin/action`,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({action:"start",requestId:"start-1"})});
     await fetch(`${base}/api/admin/action`,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({action:"banditAdd",requestId:"bandit-add-1"})});
     const economy=await fetch(`${base}/api/admin/config/economy`,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({
-      requestId:"economy-1",unitCosts:{scout:{currency:11},patrol:{currency:17}},towerCost:{hide:20,lumber:10},
+      requestId:"economy-1",unitCosts:{scout:{currency:11},patrol:{currency:17}},baitCost:{currency:9},towerCost:{hide:20,lumber:10},
       priceMultipliers:{scout:1.1,patrol:1.2,tower:1.3},
       scoutTravelProvisionsPerKm:.12,patrolTravelProvisionsPerKm:.14,
     })});
@@ -143,7 +144,9 @@ test("LAN HTTP surface separates admin and team projections and accepts orders",
     assert.equal(order.status,200);
     const baitQuote=await fetch(`${base}/api/team/modra/quote`,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({action:"bait",originStationId:"base-modra",targetNodeId:"C"})});
     assert.equal(baitQuote.status,200);
-    assert.equal(((await baitQuote.json()) as {quote:{travelCost:number}}).quote.travelCost,0);
+    const quotedBait=(await baitQuote.json()) as {quote:{travelCost:number;resourceCost:{currency:number;provisions:number}}};
+    assert.equal(quotedBait.quote.travelCost,0);
+    assert.deepEqual(quotedBait.quote.resourceCost,{currency:9});
     const baitOrder=await fetch(`${base}/api/team/modra/order`,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({action:"bait",originStationId:"base-modra",targetNodeId:"C",requestId:"bait-1"})});
     assert.equal(baitOrder.status,200);
     const chest={provisions:255,silver:40,hide:40,lumber:40}; let chestRevision=1;

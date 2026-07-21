@@ -8,18 +8,19 @@ Recon Game is a competitive, non-adversarial reconnaissance game for two to
 eight teams. All teams operate in the same simulated world but cannot see,
 block, attack, or otherwise affect one another. They share no intelligence.
 
-Players do not interact with the software or move through the real world. They
-use an unlabeled, printed field map, discuss strategy, point to desired
-locations, and manually mark reports. One organizer per team operates a private
-phone interface and communicates generated Czech reports verbally. A game
-master operates an omniscient admin interface.
+Players use physical cards and offline mining, DEPO, Enchanter, and initializer
+boxes alongside an unlabeled printed field map. They discuss strategy, point to
+desired locations, and manually mark reports. One organizer per team enters
+orders in a private phone interface; the team's DEPO displays generated Czech
+sighting reports directly. A game master operates an omniscient admin interface.
 
 The objective is to discover a hidden bandit camp on the road network. The
 system records each team's earliest discovery time and assigns ranks, but the
 match continues until the game master ends it. Exact ties share a rank.
 
-Resource inventories and payment are outside this system. The system does quote
-travel in integer `travel_cost` units and tracks finite personnel.
+Physical DEPO chests are authoritative for resource inventories and payment;
+the server mirrors their balances, reserves accepted costs, and requests only
+withdrawals. Mobile units are single-use purchases.
 
 ## 2. Experience and timing
 
@@ -54,7 +55,7 @@ An organizer opens `/game/<team_color>` on a phone over the controlled LAN. No
 authentication or PIN is required. The organizer can:
 
 - enter and confirm orders for that team;
-- configure single-use unit prices and mission origins;
+- choose mission origins;
 - see that team's known outposts, locked mission routes, departure times, and
   expected return times;
 - receive private reports in an inbox;
@@ -293,7 +294,7 @@ repeatedly:
 One bandit copy is one group. Bandit count is per team. The initially-active
 share, effective speed,
 destination range, route variation, endpoint pause, and camp rest range are
-match settings. The default pool contains 120 bandits. By default all begin at
+match settings. The default pool contains 36 bandits. By default all begin at
 distributed road nodes and return toward the camp; any remainder depart from
 the camp at twenty-minute simulated intervals.
 
@@ -556,13 +557,19 @@ demonstrate all of the following:
 
 Each team owns one physical DEPO chest. Its persistent counters are
 `provisions`, `silver`, `hide`, and `lumber`. Travel consumes provisions;
-each dispatched unit consumes its current silver price; outpost construction consumes hides and lumber. Prices progress independently per team and purchase type, rounded to the nearest whole resource: scouts by 1.15×, patrols by 1.20×, and outposts by 1.40× after every purchase. Admins may change base costs, multipliers, and per-kilometre travel costs during any match phase. Existing
+each dispatched unit consumes its current silver price; bait consumes its fixed
+silver price plus one-way travel provisions; outpost construction consumes
+hides and lumber. Prices progress independently per team and purchase type,
+rounded to the nearest whole resource: scouts by 1.15×, patrols by 1.20×, and
+outposts by 1.40× after every purchase. Admins may change base costs,
+multipliers, and per-kilometre travel costs during any match phase. Existing
 locked orders retain the cost recorded in their event.
 
 The validated 90-minute target profile starts each physical chest with 15
 provisions and 15 silver. Its defaults are 36 bandits; scout prices of
 5, 6, 7, 8, 9, 10 silver; patrol prices of 6, 7, 9, 10, 12 silver; travel rates
-of 0.03/0.04 provisions per kilometre; outpost prices of 8/6, 11/8, and 16/12
+of 0.03/0.04 provisions per kilometre; bait priced at 5 silver plus one-way
+travel at the scout provisions rate; outpost prices of 30/20, 42/28, and 59/39
 hide/lumber; and a 35 km on-site scout confirmation radius. The printed map
 price card lists these curves. Outposts are
 the expensive reconnaissance anchor: they search 25 km for the camp, detect
@@ -631,10 +638,10 @@ the card cannot afford it or the stat is already 255.
 
 Each successful purchase increases the selected stat by one. Strength costs
 provisions, Intelligence costs silver, Agility costs hides, and Luck costs
-lumber. Every choice costs the full per-resource carrying capacity of the card,
-equal to its current Strength value. Thus a Strength-5 card pays 5 of the mapped
-resource for any upgrade. A zero-Strength card cannot be enchanted because it
-cannot make a resource payment.
+lumber. The price is the selected stat's current level and does not depend on
+Strength or any other stat. Thus upgrading Agility from 5 to 6 costs 5 hides.
+A level-zero stat cannot be upgraded because its zero price is not a valid
+payment.
 
 Before changing a card, the box persists an NVS transaction journal containing
 the card UID and both original bank revisions. It commits the resource deduction

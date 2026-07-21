@@ -56,7 +56,7 @@ const deploy200Radius50Cheap=(config:GameConfig)=>{deploy200Radius45Cheap(config
 const selectedOutpostProfile=(config:GameConfig)=>{
   config.banditCount=36;
   config.economy.unitCosts.scout={currency:5}; config.economy.unitCosts.patrol={currency:6};
-  config.economy.towerCost={hide:8,lumber:6};
+  config.economy.towerCost={hide:30,lumber:20};
   config.scoutTravelCostPerKm=.03; config.patrolTravelCostPerKm=.04;
   config.scoutSiteCampSearchKm=35; config.outpostCampSearchKm=25;
 };
