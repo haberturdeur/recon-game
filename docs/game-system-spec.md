@@ -396,9 +396,11 @@ waits for three clues before confirming the highest-posterior camp region. It
 may confirm four regions in the first wave; every later wave requires at least
 one genuinely new clue. Completed negative searches are excluded. Scouts and
 outposts may originate from any friendly station. Scouts and patrol waypoints
-must remain within that station's deployment limit. The normal profile uses 45
-road km from the central base and 120 road km from an outpost, making a forward
-outpost necessary to reach distant regions.
+must remain within that station's deployment limit. The central base reaches
+at least one third of the map's farthest routed distance (67 road km on the
+validated target map), with a 45 km minimum. An outpost reaches three quarters
+of the central base's deployment limit, rounded up (51 road km on the validated
+target map).
 
 ## 10. Match lifecycle and results
 
@@ -562,7 +564,8 @@ of 0.03/0.04 provisions per kilometre; outpost prices of 8/6, 11/8, and 16/12
 hide/lumber; and a 35 km on-site scout confirmation radius. The printed map
 price card lists these curves. Outposts are
 the expensive reconnaissance anchor: they search 25 km for the camp, detect
-bandits as far as 55 km, and extend deployment reach to 120 road km.
+bandits as far as 55 km, and extend deployment reach to three quarters of the
+central base's build radius (51 road km on the validated target map).
 
 Depo boxes do not join the LAN. They connect by USB serial to an organizer PC
 and speak the line-oriented `RECON/1` protocol. The organizer opens

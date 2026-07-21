@@ -12,7 +12,7 @@ calibration:
 - scout/patrol travel rates of 0.03/0.04 provisions per kilometre;
 - progressive outpost prices of 8/6, 11/8, and 16/12 hide/lumber;
 - 35 km scout confirmation radius;
-- 45 km deployment from the base and 120 km deployment from an outpost;
+- 67 km deployment from the base and 51 km deployment from an outpost;
 - permanent outpost camp search within 25 km and bandit detection out to 55 km.
 
 The reference strategy builds no evidence patrol by default. It constructs at
@@ -41,25 +41,23 @@ All runs lasted at most 90 real minutes at the live-game speed of 1 TPS.
 
 | Seed | Solved | Median | p90 | Missions | Clues |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| `final-a` | 29/30 | 58.0 min | 83.3 min | 3.9 | 34.8 |
-| `final-b` | 30/30 | 28.2 min | 76.6 min | 3.2 | 19.4 |
-| `final-c` | 30/30 | 53.0 min | 72.3 min | 3.3 | 22.0 |
+| `final-a` | 22/30 | 35.0 min | 79.1 min | 3.9 | 43.7 |
+| `final-b` | 26/30 | 13.2 min | 73.5 min | 3.1 | 25.9 |
+| `final-c` | 24/30 | 12.9 min | 75.3 min | 3.3 | 31.1 |
 
-Aggregate solve rate is 89/90. Every batch meets the 90% target, remains below
-the 90-minute tail limit, and averages within the intended two-to-six
-mission range. On the same `final-a` camps, disabling outposts reduced solve rate
-to 7/30; all 23 failures were unreachable from the base. This establishes that
-the outpost chain, rather than map-wide base deployment, supplies the reach.
+Aggregate solve rate is 72/90. The solved games remain below the 90-minute tail
+limit and average within the intended two-to-six mission range, but the shorter
+outpost radius does not meet the 90% solve target with the current reference
+strategy. This is an explicit balance tradeoff of limiting outpost construction
+to three quarters of the base radius.
 
 ## Exhaustive-search control and economy
 
-The systematic coverage policy now launches scouts from every friendly station
-and builds chained outposts whenever they expand guaranteed searchable territory.
-With progressive prices it solved 14/30, 22/30, and 18/30 on the same three
-batches: 54/90 aggregate versus report-led's 89/90. It also dispatched more
-scouts and commonly required a second outpost. The 1.15× scout and 1.40× outpost
-curves penalize blind breadth while retaining an affordable first mission and
-the 8-hide/6-lumber first outpost as the strong expansion investment.
+The previous systematic-coverage control used the former 120 km outpost radius,
+so its result is no longer directly comparable and must be rerun before using it
+as a control. The 1.15× scout and 1.40× outpost curves still penalize blind
+breadth while retaining an affordable first mission and the 8-hide/6-lumber
+first outpost as the expansion investment.
 
 Reproduce one batch with:
 

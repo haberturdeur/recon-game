@@ -71,7 +71,7 @@ export const defaultConfig: GameConfig = {
   patrolTravelCostPerKm:.04,
   scoutTravelCostPerKm:.03,
   baseDeploymentKm: 45,
-  outpostDeploymentKm: 120,
+  outpostDeploymentKm: 34,
   baseCampSearchKm: 4,
   outpostCampSearchKm: 25,
   patrolCampSearchKm: 3,

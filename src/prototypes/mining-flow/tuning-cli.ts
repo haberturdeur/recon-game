@@ -58,7 +58,6 @@ const selectedOutpostProfile=(config:GameConfig)=>{
   config.economy.unitCosts.scout={currency:5}; config.economy.unitCosts.patrol={currency:6};
   config.economy.towerCost={hide:8,lumber:6};
   config.scoutTravelCostPerKm=.03; config.patrolTravelCostPerKm=.04;
-  config.baseDeploymentKm=45; config.outpostDeploymentKm=120;
   config.scoutSiteCampSearchKm=35; config.outpostCampSearchKm=25;
 };
 const withBandits=(count:number,configure:(config:GameConfig)=>void)=>(config:GameConfig)=>{config.banditCount=count;configure(config);};

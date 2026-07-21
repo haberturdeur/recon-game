@@ -28,7 +28,7 @@ test("default teams use the six configured Czech colors",()=>{
   assert.equal(defaultConfig.banditCount,36);
   assert.equal(defaultConfig.banditInitialActiveFraction,1);
   assert.equal(defaultConfig.baseDeploymentKm,45);
-  assert.equal(defaultConfig.outpostDeploymentKm,120);
+  assert.equal(defaultConfig.outpostDeploymentKm,34);
   assert.equal(defaultConfig.scoutSiteCampSearchKm,35);
   assert.equal(defaultConfig.outpostCampSearchKm,25);
   assert.equal(defaultConfig.scoutTravelCostPerKm,.03);

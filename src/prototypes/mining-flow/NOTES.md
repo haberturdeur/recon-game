@@ -257,8 +257,10 @@ Final timed validation:
 
 Outpost-led 1 TPS revision:
 
-- Live validation now runs at 1 TPS. The base deployment limit is 45 road km;
-  an outpost extends reach by 120 road km. Scouts and patrol waypoints are
+- Live validation now runs at 1 TPS. The map-scaled base deployment limit is
+  67 road km on the fallback target map;
+  an outpost extends reach by 51 road km (three quarters of the base radius,
+  rounded up). Scouts and patrol waypoints are
   rejected when their selected origin cannot deploy to them.
 - Scouts confirm within 35 km. The more expensive 8-hide/6-lumber outpost
   permanently searches 25 km for the camp and detects bandits out to 55 km.
@@ -266,9 +268,8 @@ Outpost-led 1 TPS revision:
   outposts by 1.40, rounded to whole resources. This produces opening curves of
   5/6/7/8/9/10 silver for scouts, 6/7/9/10/12 for patrols, and 8/6 then 11/8
   hide/lumber for outposts.
-- With those curves, three 30-camp batches solved 29/30, 30/30, and 30/30,
-  with p90 values 83.3, 76.6, and 72.3 minutes. A no-outpost `final-a` ablation solved
-  only 7/30; every failure was unreachable from the base.
-- The corrected systematic-coverage control chains outposts and launches from
-  them. Under progressive prices it solved 54/90 matched trials versus
-  report-led's 89/90.
+- With the outpost radius reduced to three quarters of the 67 km base radius,
+  three 30-camp batches solved 22/30, 26/30, and 24/30, with p90 values 79.1,
+  73.5, and 75.3 minutes. The 72/90 aggregate does not meet the 90% solve target.
+- The earlier systematic-coverage result used the former 120 km outpost radius
+  and is not directly comparable to this configuration.
