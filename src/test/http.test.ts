@@ -4,6 +4,7 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
+import type {EconomyConfig} from "../domain/types.js";
 import { defaultConfig, exampleTeams, syntheticMap } from "../domain/synthetic-map.js";
 import { createReconServer } from "../server/http-server.js";
 import { MatchRuntime } from "../server/runtime.js";
@@ -76,6 +77,7 @@ test("LAN HTTP surface separates admin and team projections and accepts orders",
     assert.match(adminAsset,/Návnada: zdarma/);
     const adminPage=await (await fetch(`${base}/admin`)).text();
     assert.match(adminPage,/\.print-price-card/);
+    assert.match(adminPage,/\.print-detection-legend/);
     assert.match(adminPage,/\.admin-map \{ position:absolute; inset:0 0 22mm 0;/,"single-page printing must reserve a footer below the map");
     assert.match(adminPage,/\.print-map-sheet svg\.map \{[^}]*height:265mm;/,"tiled printing must reserve the same footer below the map");
     const initialStorage=await fetch(`${base}/api/world/storage`);
@@ -118,9 +120,11 @@ test("LAN HTTP surface separates admin and team projections and accepts orders",
     await fetch(`${base}/api/admin/action`,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({action:"banditAdd",requestId:"bandit-add-1"})});
     const economy=await fetch(`${base}/api/admin/config/economy`,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({
       requestId:"economy-1",unitCosts:{scout:{currency:11},patrol:{currency:17}},towerCost:{hide:20,lumber:10},
+      priceMultipliers:{scout:1.1,patrol:1.2,tower:1.3},
       scoutTravelProvisionsPerKm:.12,patrolTravelProvisionsPerKm:.14,
     })});
     assert.equal(economy.status,200,"economy must remain configurable while running");
+    assert.deepEqual(((await economy.json()) as {economy:EconomyConfig}).economy.priceMultipliers,{scout:1.1,patrol:1.2,tower:1.3});
     const tpsResponse = await fetch(`${base}/api/admin/action`,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({action:"setTps",ticksPerSecond:20,requestId:"tps-1"})});
     assert.equal(tpsResponse.status,200);
     const order=await fetch(`${base}/api/team/modra/order`,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({action:"patrol",originStationId:"base-modra",waypointNodeIds:["N1"],requestId:"order-1"})});

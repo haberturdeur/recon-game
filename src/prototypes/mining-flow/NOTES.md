@@ -232,3 +232,43 @@ Evidence-gated report-led revision:
   insurance, not yet proven necessary. Before treating this as final balance,
   run a larger matched sample and model the exact timing of DEPO deposits rather
   than smoothing final mining income across the game.
+
+Final timed validation:
+
+- Reconnaissance now receives each runner's actual DEPO arrival rather than a
+  smoothed final balance. Upgrade-first runners pay the implemented on-card
+  full-Strength price before depositing the remainder.
+- The original `candidate-1.json` was an ignored runtime artifact and was absent
+  from the branch. Validation therefore uses an explicit reproducible fallback:
+  seed `candidate-1`, 200 × 200 km, grid 151, and 40 POIs. Supplying
+  `RECON_TARGET_MAP` replaces it with the real frozen map.
+- Report clues now include the observed road segment. The reference policy
+  multiplies road-direction and fresh/weary likelihoods, uses at most two
+  posterior-directed observation outposts, waits for three clues, confirms four
+  regions, and requires one new clue for each later wave.
+- The map configuration scales deployment to the farthest road distance. The
+  selected economy uses 36 bandits, 45 km scout confirmation, prices 4/6,
+  travel rates .03/.04, outposts 5 hide/3 lumber, and a physical 15/15
+  provisions/silver opening reserve.
+- Three independent 30-camp batches solved 30/30 each. Batch medians were 39.7,
+  41.7, and 37.6 minutes; p90 values were 75.3, 50.9, and 53.1 minutes; average
+  mission counts were 4.7, 4.3, and 4.2. This meets the ≥90% solve, sub-90-minute
+  tail, and 2–5 mission targets on the reproducible candidate.
+
+Outpost-led 1 TPS revision:
+
+- Live validation now runs at 1 TPS. The base deployment limit is 45 road km;
+  an outpost extends reach by 120 road km. Scouts and patrol waypoints are
+  rejected when their selected origin cannot deploy to them.
+- Scouts confirm within 35 km. The more expensive 8-hide/6-lumber outpost
+  permanently searches 25 km for the camp and detects bandits out to 55 km.
+- Repeat purchases now scale per team: scouts by 1.15, patrols by 1.20, and
+  outposts by 1.40, rounded to whole resources. This produces opening curves of
+  5/6/7/8/9/10 silver for scouts, 6/7/9/10/12 for patrols, and 8/6 then 11/8
+  hide/lumber for outposts.
+- With those curves, three 30-camp batches solved 29/30, 30/30, and 30/30,
+  with p90 values 83.3, 76.6, and 72.3 minutes. A no-outpost `final-a` ablation solved
+  only 7/30; every failure was unreachable from the base.
+- The corrected systematic-coverage control chains outposts and launches from
+  them. Under progressive prices it solved 54/90 matched trials versus
+  report-led's 89/90.

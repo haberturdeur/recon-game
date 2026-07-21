@@ -9,7 +9,20 @@ event.
 1. Stop changing source code. Run `npm test`; start only if all tests pass.
 2. Connect the server laptop and organizer devices to the dedicated LAN. Disable
    laptop sleep and connect its charger.
-3. Use the smaller existing candidate map and a new match archive:
+3. Before event day, reproduce the validated candidate map if the ignored
+   runtime file is not already present, then print and freeze that exact file:
+
+   ```sh
+   npm run map:generate -- \
+     --seed candidate-1 --id candidate-1 --name "Target candidate 1" \
+     --width 200 --height 200 --grid 151 --pois 40 \
+     --center-density-bias 2.2 --third-connection-ratio 0.35 \
+     --loop-ratio 0.32 --lakes 3 --mountains 5 --forests 11 \
+     --road-reuse 0.38 --forest-cost 1.65 \
+     --output data/maps/candidate-1.json
+   ```
+
+4. Start a new match archive from that frozen map:
 
    ```sh
    RECON_DATA_DIR=data \
@@ -20,18 +33,24 @@ event.
    node dist/server/main.js
    ```
 
-4. Never substitute `demo`, `nova-hra3`, or `nova-hra5` for the match ID.
-5. Open `/admin`, one team page, and `/depo-mux`. From a phone on the game LAN,
+5. Never substitute `demo`, `nova-hra3`, or `nova-hra5` for the match ID.
+6. Open `/admin`, one team page, and `/depo-mux`. From a phone on the game LAN,
    open the LAN address printed by the server and confirm that its team page
    loads.
-6. Confirm the intended map is visible before starting. Do not generate a new
+7. Confirm the intended map is visible before starting. Do not generate a new
    map on event day.
-7. Set simulation speed to **1 TPS** and bandit count to **12**.
-8. Connect and assign every DEPO. Confirm that each displayed team color and
-   resource balance is correct.
-9. Open all six team URLs once. Confirm the correct team name/color and that no
+8. Set simulation speed to **1 TPS** and bandit count to **36**. Confirm scout
+   prices start 5/6/7/8/9/10 silver, patrol prices start 6/7/9/10/12 silver,
+   travel rates are 0.03/0.04 provisions/km, and outposts start at 8/6 then
+   11/8 hide/lumber. Confirm the curves appear in the printed price card and
+   that the scout search radius is 35 km.
+   The base deploys within 45 road km; outposts deploy within 120 road km.
+9. Connect and assign every DEPO. Before starting, physically preload each team
+   chest with exactly 15 provisions and 15 silver, no hide, and no lumber.
+   Confirm the displayed team color and balance.
+10. Open all six team URLs once. Confirm the correct team name/color and that no
    team can see the camp or bandits.
-10. Print maps and keep one spare organizer copy that may be marked by the GM.
+11. Print maps and keep one spare organizer copy that may be marked by the GM.
 
 ## Briefing promises
 

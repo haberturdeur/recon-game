@@ -87,6 +87,7 @@ export interface GameConfig {
 export interface EconomyConfig {
   unitCosts: Record<UnitType, ResourceCost>;
   towerCost: ResourceCost;
+  priceMultipliers: Record<UnitType | "tower", number>;
 }
 
 export interface TeamConfig {
@@ -135,6 +136,8 @@ export interface BufferedObservation {
   direction: string;
   kind: "bandit" | "camp";
   travelCondition?: "fresh" | "weary";
+  roadFromNodeId?:string;
+  roadToNodeId?:string;
 }
 
 export interface Mission {

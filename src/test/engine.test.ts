@@ -5,6 +5,7 @@ import { MatchEngine, replayEvents } from "../domain/engine.js";
 import { shortestDistances } from "../domain/graph.js";
 import { defaultMovementSpeedsForMap } from "../domain/map-config.js";
 import { immediateObservationReport } from "../domain/reports.js";
+import { defaultEconomyConfig } from "../domain/resources.js";
 import { defaultConfig, exampleTeams, syntheticMap } from "../domain/synthetic-map.js";
 import { depoNotifications } from "../server/http-server.js";
 import type { DomainEvent, GameConfig, MatchState } from "../domain/types.js";
@@ -24,8 +25,18 @@ async function createEngine(configChanges: Partial<GameConfig> = {}, campNodeId 
 }
 
 test("default teams use the six configured Czech colors",()=>{
-  assert.equal(defaultConfig.banditCount,120);
+  assert.equal(defaultConfig.banditCount,36);
   assert.equal(defaultConfig.banditInitialActiveFraction,1);
+  assert.equal(defaultConfig.baseDeploymentKm,45);
+  assert.equal(defaultConfig.outpostDeploymentKm,120);
+  assert.equal(defaultConfig.scoutSiteCampSearchKm,35);
+  assert.equal(defaultConfig.outpostCampSearchKm,25);
+  assert.equal(defaultConfig.scoutTravelCostPerKm,.03);
+  assert.equal(defaultConfig.patrolTravelCostPerKm,.04);
+  assert.deepEqual(defaultEconomyConfig(),{
+    unitCosts:{scout:{currency:5},patrol:{currency:6}},towerCost:{hide:8,lumber:6},
+    priceMultipliers:{scout:1.15,patrol:1.2,tower:1.4},
+  });
   assert.deepEqual(exampleTeams().map(team=>[team.id,team.color,team.displayName]),[
     ["cervena","#dc2626","Červený tým"],
     ["zluta","#eab308","Žlutý tým"],
@@ -40,7 +51,7 @@ test("every mobile order charges the full unit price and construction is immedia
   const {engine}=await createEngine({banditCount:0});
   await engine.start();
   await engine.configureEconomy({
-    economy:{unitCosts:{scout:{currency:12},patrol:{currency:18}},towerCost:{hide:20,lumber:10}},
+    economy:{unitCosts:{scout:{currency:12},patrol:{currency:18}},towerCost:{hide:20,lumber:10},priceMultipliers:{scout:1,patrol:1,tower:1}},
     scoutTravelProvisionsPerKm:.12,patrolTravelProvisionsPerKm:.14,
   });
   const firstScout=await engine.dispatchScout("modra","base-modra","N1",1);
@@ -61,18 +72,38 @@ test("every mobile order charges the full unit price and construction is immedia
   assert.equal(engine.resourceStorageForTeam("cervena").provisions,255,"blue spending must not affect red storage");
 });
 
+test("prices progress independently for each team and purchase type",async()=>{
+  const {engine}=await createEngine({banditCount:0});
+  await engine.start();
+  assert.equal(engine.quoteScout("modra","base-modra","N1",1).resourceCost.currency,5);
+  await engine.dispatchScout("modra","base-modra","N1",1);
+  assert.equal(engine.quoteScout("modra","base-modra","S1",1).resourceCost.currency,6);
+  await engine.dispatchScout("modra","base-modra","S1",1);
+  assert.equal(engine.quoteScout("modra","base-modra","E1",1).resourceCost.currency,7);
+  assert.equal(engine.quoteScout("cervena","base-cervena","N1",1).resourceCost.currency,5,"another team starts at the base price");
+
+  assert.equal(engine.quotePatrol("modra","base-modra",["N1"]).resourceCost.currency,6);
+  await engine.dispatchPatrol("modra","base-modra",["N1"]);
+  assert.equal(engine.quotePatrol("modra","base-modra",["S1"]).resourceCost.currency,7);
+
+  const firstTowerQuote=engine.quoteConstruction("modra","base-modra","E1");
+  assert.deepEqual(firstTowerQuote.resourceCost,{hide:8,lumber:6});
+  const outpost=await engine.dispatchConstruction("modra","base-modra","E1");
+  assert.deepEqual(engine.quoteConstruction("modra",outpost.id,"E2").resourceCost,{hide:11,lumber:8});
+});
+
 test("DEPO chest syncs reserve orders until physical withdrawals are confirmed",async()=>{
   const {engine}=await createEngine({banditCount:0});
   const physical={provisions:100,silver:100,hide:100,lumber:100};
   await engine.syncResourceChest("modra","depo_modra",2,physical);
   await engine.start();
   await engine.dispatchScout("modra","base-modra","C",1);
-  assert.equal(engine.resourceStorageForTeam("modra").silver,90);
+  assert.equal(engine.resourceStorageForTeam("modra").silver,95);
   assert.equal(engine.state.resourceWithdrawals.length,1);
   await engine.syncResourceChest("modra","depo_modra",2,physical);
-  assert.equal(engine.resourceStorageForTeam("modra").silver,90,"an unchanged physical report must not release a reservation");
+  assert.equal(engine.resourceStorageForTeam("modra").silver,95,"an unchanged physical report must not release a reservation");
   const withdrawal=engine.state.resourceWithdrawals[0]!;
-  const after={...physical,silver:90};
+  const after={...physical,silver:95};
   await assert.rejects(
     ()=>engine.confirmResourceWithdrawal("modra","depo_modra",withdrawal.id,2,physical),
     /Invalid withdrawal revision/,
@@ -88,7 +119,7 @@ test("DEPO chest syncs reserve orders until physical withdrawals are confirmed",
 
   await engine.dispatchScout("modra","base-modra","C",1);
   const retriedWithdrawal=engine.state.resourceWithdrawals[0]!;
-  const afterRetry={...after,silver:after.silver-10};
+  const afterRetry={...after,silver:after.silver-6};
   await engine.syncResourceChest("modra","depo_modra",4,afterRetry);
   assert.equal(engine.state.resourceWithdrawals.some(item=>item.id===retriedWithdrawal.id),false,
     "a post-deduction HELLO must safely complete a confirmation lost in transit");
@@ -121,7 +152,7 @@ test("patrol is locked, priced for its closed route, discovers camp, and reports
   const mission=await engine.dispatchPatrol("modra","base-modra",["E2"]);
 
   assert.deepEqual(mission.routeNodeIds, ["C", "E1", "E2", "E1", "C"]);
-  assert.equal(mission.travelCost,12);
+  assert.equal(mission.travelCost,4);
   assert.ok(engine.teamView("modra").units.some(unit=>unit.id===mission.unitId));
 
   const campArrival=mission.segments.find(segment=>segment.toNodeId==="E2")!.endMinute;
@@ -145,7 +176,7 @@ test("scout enforces its stay limit and produces a negative debrief",async()=>{
 });
 
 test("scout observes nothing while travelling and starts observing on site",async()=>{
-  const config=structuredClone(defaultConfig); config.banditCount=0;
+  const config=structuredClone(defaultConfig); config.banditCount=0; config.scoutSiteCampSearchKm=0;
   const teams=exampleTeams(); const blue=teams.find(team=>team.id==="modra")!;
   blue.detectionCurves.scoutTravel=[{distanceKm:0,probabilityPerHour:1},{distanceKm:100,probabilityPerHour:1}];
   blue.detectionCurves.scout=[{distanceKm:0,probabilityPerHour:1},{distanceKm:100,probabilityPerHour:1}];
@@ -163,7 +194,7 @@ test("scout observes nothing while travelling and starts observing on site",asyn
 });
 
 test("scout cannot discover a camp that it only passes during its journey",async()=>{
-  const {engine}=await createEngine({banditCount:0},"E1");
+  const {engine}=await createEngine({banditCount:0,scoutSiteCampSearchKm:0},"E1");
   await engine.start();
   const mission=await engine.dispatchScout("modra","base-modra","E2",1);
   await engine.tick(mission.endsAtMinute-engine.state.simMinute);
@@ -175,10 +206,13 @@ test("construction respects road deployment range and activates an outpost immed
   const { engine } = await createEngine({ banditCount: 0, baseDeploymentKm: 25 }, "W2");
   await engine.start();
   await assert.rejects(()=>engine.dispatchConstruction("modra","base-modra","E2"),/deployment range/);
+  await assert.rejects(()=>engine.dispatchScout("modra","base-modra","E2",1),/deployment range/);
+  await assert.rejects(()=>engine.dispatchPatrol("modra","base-modra",["E2"]),/deployment range/);
   const outpost=await engine.dispatchConstruction("modra","base-modra","E1");
   assert.ok(engine.teamView("modra").stations.some(station=>station.id===outpost.id));
   assert.equal(outpost.activeAtMinute,engine.state.simMinute);
   assert.equal(engine.teamView("modra").units.length,0);
+  await engine.dispatchScout("modra",outpost.id,"E2",1);
 });
 
 test("team projections do not expose other teams, bandits, camp, or buffered observations", async () => {
@@ -267,6 +301,11 @@ test("bandit reports turn journey condition into a player-facing clue",async()=>
   assert.match(report("fresh"),/odpočatě a čerstvě zásobený/);
   assert.match(report("weary"),/unaveně a zaprášeně z dlouhé cesty/);
   assert.doesNotMatch(report(),/odpočatě|unaveně/);
+  const roadReport=immediateObservationReport(engine.state,"road-report","modra","Pozorovatelna",{
+    id:"road-observation",observedAtMinute:engine.state.simMinute,nodeId:"N1",direction:"na východ",kind:"bandit",
+    travelCondition:"fresh",roadFromNodeId:"N1",roadToNodeId:"E1",
+  }).bodyCs;
+  assert.match(roadReport,/na cestě mezi čtverci [A-Z][0-9]+ a [A-Z][0-9]+/);
 });
 
 test("initial returning-bandit sightings sometimes include only truthful weary clues",async()=>{
@@ -279,10 +318,11 @@ test("initial returning-bandit sightings sometimes include only truthful weary c
   const engine=await MatchEngine.create({id:"condition-clues",seed:"condition-seed",map:syntheticMap,config,teams,campNodeId:"E2"},async()=>undefined);
   await engine.start();
   await engine.tick(1);
-  const observations=engine.state.reports.map(report=>report.structured.observation as {travelCondition?:string});
+  const observations=engine.state.reports.map(report=>report.structured.observation as {travelCondition?:string;roadFromNodeId?:string;roadToNodeId?:string});
   const clues=observations.filter(observation=>observation.travelCondition!==undefined);
   assert.ok(clues.length>0&&clues.length<observations.length,"some but not every sighting should carry a condition clue");
   assert.ok(clues.every(observation=>observation.travelCondition==="weary"));
+  assert.ok(observations.every(observation=>observation.roadFromNodeId&&observation.roadToNodeId));
 });
 
 test("an active bait redirects the next scheduled bandit once and is replayable",async()=>{

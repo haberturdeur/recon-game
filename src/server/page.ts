@@ -99,6 +99,7 @@ label { display:grid; gap:.25rem; font-size:.9rem; }
 .admin-attribution { position:absolute; z-index:10; right:.5rem; bottom:.35rem; max-width:60vw; padding:.2rem .35rem; border-radius:4px; background:#fffaf0d9; text-align:right; font-size:.72rem; }
 .print-map-atlas { display:none; }
 .print-price-card { display:none; }
+.print-detection-legend { display:none; }
 svg.map { width:100%; min-height:430px; background:#f7f0dc; border:1px solid #8d8068; border-radius:8px; touch-action:none; }
 .road { stroke:#514b3f; stroke-width:2.2; }
 .map-feature { vector-effect:non-scaling-stroke; }
@@ -166,6 +167,11 @@ code { background:#e8dfca; padding:.1rem .3rem; border-radius:3px; }
   .admin-topbar,.admin-setup-toggle,.admin-sidebar,.admin-error { display:none !important; }
   .admin-map { position:absolute; inset:0 0 22mm 0; width:auto; }
   .admin-map svg.map { display:block; width:100%; height:100%; min-height:0; max-height:none; border:0; border-radius:0; background:white; }
+  .print-detection-legend { display:block; pointer-events:none; }
+  .print-detection-legend-background { fill:#fffaf0; fill-opacity:.88; stroke:#514b3f; stroke-width:.35mm; vector-effect:non-scaling-stroke; }
+  .print-detection-circle { stroke-width:.45mm; vector-effect:non-scaling-stroke; }
+  .print-detection-heading,.print-detection-label { font-family:system-ui,sans-serif; paint-order:stroke; stroke:#fffaf0; stroke-width:.7mm; stroke-linejoin:round; }
+  .print-detection-heading { fill:#29251d; font-weight:750; }
   .admin-attribution { position:absolute; right:2mm; bottom:1mm; display:block; max-width:none; padding:1mm; background:#fffffff0; color:#29251d; text-align:right; }
   .admin-attribution a { color:inherit; text-decoration:none; }
   .print-price-card { position:absolute; z-index:12; left:2mm; bottom:1mm; display:grid; grid-template-columns:auto auto; gap:.5mm 4mm; min-width:100mm; padding:1.5mm 2mm; border:0.35mm solid #514b3f; border-radius:2mm; background:#fffaf0; color:#29251d; font-size:7.5pt; line-height:1.25; box-shadow:none; }

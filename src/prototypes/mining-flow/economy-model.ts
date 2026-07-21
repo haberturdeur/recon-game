@@ -4,15 +4,14 @@
  * Question: does physical mining fund enough real reconnaissance actions to
  * find the camp inside the run, and do chest-paid upgrades starve that loop?
  *
- * This first coupling deliberately converts each mining profile's remaining
- * chest into a smooth per-minute income for the existing player simulator.
- * It preserves total resource scarcity and the real engine's action costs, but
- * not the several-minute timing of individual DEPO deposits.
+ * Mining and reconnaissance are coupled through each runner's deterministic
+ * DEPO arrival. Upgrade-first schedules pay the implemented on-card,
+ * full-capacity price before the remainder becomes team income.
  */
 
-import {simulatePlayers,type SimulationPolicy} from "../../domain/player-simulator.js";
+import {simulatePlayers,type ResourceDeposit,type SimulationPolicy} from "../../domain/player-simulator.js";
 import type {GameConfig,ResourceStorage,RoadMap,TeamConfig} from "../../domain/types.js";
-import {resourceKinds,simulateMining,type MiningPrototypeConfig,type MiningPrototypeSummary} from "./model.js";
+import {resourceKinds,simulateMining,simulateMiningDepositSchedules,type MiningPrototypeConfig,type MiningPrototypeSummary} from "./model.js";
 
 export interface EconomyPrototypeProfile {
   name:string;
@@ -56,23 +55,29 @@ export async function simulateEconomy(input:{
   const durationRealMinutes=input.miningConfig.durationSeconds/60;
   const profileInputs=[
     {name:"recon-first (no upgrades)",upgradePolicy:"none" as const},
-    {name:`upgrade-first (${input.miningConfig.upgradeBaseCost}/${Math.ceil(input.miningConfig.upgradeBaseCost*input.miningConfig.upgradeCostGrowth)})`,upgradePolicy:"balanced" as const},
+    {name:"upgrade-first (card capacity)",upgradePolicy:"balanced" as const},
   ];
-  const profiles=profileInputs.map(profile=>{
-    const mining=simulateMining({...input.miningConfig,upgradePolicy:profile.upgradePolicy});
-    return {name:profile.name,mining,incomePerRealMinute:income(mining,durationRealMinutes)};
+  const profilesWithSchedules=profileInputs.map(profile=>{
+    const miningConfig={...input.miningConfig,upgradePolicy:profile.upgradePolicy};
+    const mining=simulateMining(miningConfig);
+    const depositSchedules:ResourceDeposit[][]=simulateMiningDepositSchedules(miningConfig,input.reconTrials).map(schedule=>schedule.map(deposit=>({
+      realMinute:deposit.atSeconds/60,
+      resources:deposit.resources,
+    })));
+    return {name:profile.name,mining,incomePerRealMinute:income(mining,durationRealMinutes),depositSchedules};
   });
   const recon=await simulatePlayers({
     map:input.map,config:input.gameConfig,team:input.team,
     ticksPerSecond:input.reconTicksPerSecond,trials:input.reconTrials,
     maxRealMinutes:durationRealMinutes,
-    resourceIncomeScenarios:profiles.map(profile=>profile.incomePerRealMinute),seed:input.seed,
+    resourceIncomeScenarios:profilesWithSchedules.map(profile=>profile.incomePerRealMinute),
+    resourceDepositSchedules:profilesWithSchedules.map(profile=>profile.depositSchedules),seed:input.seed,
     policies:["oracle","coverage","intelligence","report-led"],
   });
   return {
-    durationRealMinutes,profiles,
+    durationRealMinutes,profiles:profilesWithSchedules.map(({depositSchedules:_depositSchedules,...profile})=>profile),
     rows:recon.summaries.map(summary=>({
-      profile:summary.resourceIncomeScenarioIndex===null?"unlimited control":profiles[summary.resourceIncomeScenarioIndex]!.name,policy:summary.policy,
+      profile:summary.resourceIncomeScenarioIndex===null?"unlimited control":profilesWithSchedules[summary.resourceIncomeScenarioIndex]!.name,policy:summary.policy,
       solveRate:summary.solveRate,medianRealMinutes:summary.medianRealMinutes,p90RealMinutes:summary.p90RealMinutes,
       missions:summary.averageMissions,reportsUsed:summary.averageBanditReportsUsed,
       finalCampRank:summary.averageFinalCampRank,plausibleCandidates:summary.averageFinalPlausibleCandidates,spent:summary.averageResourcesSpent,

@@ -359,6 +359,7 @@ A bandit sighting contains internally:
 - approximate road position;
 - instantaneous travel direction;
 - an optional truthful fresh-or-weary journey-condition clue;
+- the two ends of the road segment occupied at the instant of detection;
 - bandit journey reference;
 - delivery policy and delivery timestamp.
 
@@ -370,6 +371,7 @@ The Czech rendered report identifies a location using:
 - a descriptive nearby junction, not a printed technical ID;
 - road distance from that junction rounded to the nearest kilometre;
 - one of eight compass directions;
+- the grid cells joined by the observed road segment;
 - narrative approximation language.
 
 If several junctions match in a cell, the description adds a relative qualifier
@@ -386,6 +388,17 @@ and status does not affect simulation outcomes or ranking.
 Immediate delivery is implemented as a reporting policy. A future version may
 replace it with periodic runners without changing observation or detection
 logic.
+
+The validated report-led reference strategy models a competent team rather
+than automating player decisions. It builds at most two observation outposts,
+combines truthful road direction and fresh/weary clues multiplicatively, and
+waits for three clues before confirming the highest-posterior camp region. It
+may confirm four regions in the first wave; every later wave requires at least
+one genuinely new clue. Completed negative searches are excluded. Scouts and
+outposts may originate from any friendly station. Scouts and patrol waypoints
+must remain within that station's deployment limit. The normal profile uses 45
+road km from the central base and 120 road km from an outpost, making a forward
+outpost necessary to reach distant regions.
 
 ## 10. Match lifecycle and results
 
@@ -539,9 +552,17 @@ demonstrate all of the following:
 
 Each team owns one physical DEPO chest. Its persistent counters are
 `provisions`, `silver`, `hide`, and `lumber`. Travel consumes provisions;
-each dispatched unit consumes its full silver price; outpost construction consumes hides and lumber. Admins may change unit,
-construction, and per-kilometre travel costs during any match phase. Existing
+each dispatched unit consumes its current silver price; outpost construction consumes hides and lumber. Prices progress independently per team and purchase type, rounded to the nearest whole resource: scouts by 1.15×, patrols by 1.20×, and outposts by 1.40× after every purchase. Admins may change base costs, multipliers, and per-kilometre travel costs during any match phase. Existing
 locked orders retain the cost recorded in their event.
+
+The validated 90-minute target profile starts each physical chest with 15
+provisions and 15 silver. Its defaults are 36 bandits; scout prices of
+5, 6, 7, 8, 9, 10 silver; patrol prices of 6, 7, 9, 10, 12 silver; travel rates
+of 0.03/0.04 provisions per kilometre; outpost prices of 8/6, 11/8, and 16/12
+hide/lumber; and a 35 km on-site scout confirmation radius. The printed map
+price card lists these curves. Outposts are
+the expensive reconnaissance anchor: they search 25 km for the camp, detect
+bandits as far as 55 km, and extend deployment reach to 120 road km.
 
 Depo boxes do not join the LAN. They connect by USB serial to an organizer PC
 and speak the line-oriented `RECON/1` protocol. The organizer opens

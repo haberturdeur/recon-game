@@ -4,9 +4,11 @@ import { baseRoundTripKm, configForMap, defaultMovementSpeedsForMap, defaultRoun
 import { defaultConfig, syntheticMap } from "../domain/synthetic-map.js";
 import type { RoadMap } from "../domain/types.js";
 
-test("map config derives movement speeds without adding a bandit range", () => {
+test("map config derives movement speeds while preserving deployment limits", () => {
   const config = configForMap(syntheticMap, "E2", defaultConfig);
   assert.deepEqual(config.speedKmPerHour,defaultMovementSpeedsForMap(syntheticMap));
+  assert.equal(config.baseDeploymentKm,defaultConfig.baseDeploymentKm);
+  assert.equal(config.outpostDeploymentKm,defaultConfig.outpostDeploymentKm);
   assert.equal("banditDestinationMinKm" in config,false);
   assert.equal("banditDestinationMaxKm" in config,false);
 });
@@ -41,6 +43,8 @@ test("map config accepts every size of connected map without fitting a bandit ra
   };
   const config = configForMap(map, "a", defaultConfig);
   assert.deepEqual(config.speedKmPerHour,defaultMovementSpeedsForMap(map));
+  assert.equal(config.baseDeploymentKm,defaultConfig.baseDeploymentKm);
+  assert.equal(config.outpostDeploymentKm,defaultConfig.outpostDeploymentKm);
   assert.equal("banditDestinationMinKm" in config,false);
   assert.equal("banditDestinationMaxKm" in config,false);
 });

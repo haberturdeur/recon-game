@@ -6,6 +6,7 @@ import { immediateObservationReport, mobileDebrief } from "./reports.js";
 import {
   addResourceCosts, allocateResourceCost,
   emptyResourceStorage, normalizeEconomyConfig, normalizeResourceState, normalizeTeamResourceStorage, resourceKinds, validateResourceCost,
+  progressiveResourceCost,
 } from "./resources.js";
 import type {
   Bait, BanditJourney, BufferedObservation, Discovery, DomainEvent, DomainEventType,
@@ -101,6 +102,7 @@ export class MatchEngine {
   }): Promise<void> {
     for (const [type,cost] of Object.entries(input.economy.unitCosts)) validateResourceCost(cost,`${type} unit`);
     validateResourceCost(input.economy.towerCost, "tower");
+    if (Object.values(input.economy.priceMultipliers).some(value=>!Number.isFinite(value)||value<1||value>10)) throw new Error("Progressive price multipliers must be between 1 and 10");
     if (![input.patrolTravelProvisionsPerKm,input.scoutTravelProvisionsPerKm].every(rate=>Number.isFinite(rate)&&rate>=0&&rate<=1_000)) throw new Error("Unit travel rates are invalid");
     await this.commit("match.economyConfigured", structuredClone(input));
   }
@@ -230,6 +232,7 @@ export class MatchEngine {
   async dispatchPatrol(teamId:string,originStationId:string,waypointNodeIds:string[]):Promise<Mission> {
     const station=this.missionOrigin(teamId,originStationId);
     if (waypointNodeIds.length>this.state.config.patrolMaxWaypoints) throw new Error("Too many patrol waypoints");
+    this.requireMissionTargetsWithinDeployment(station,waypointNodeIds);
     const route = routeThrough(this.state.map, [station.nodeId, ...waypointNodeIds, station.nodeId]);
     return this.dispatchTravelMission(teamId,"patrol",station,route,this.state.config.patrolTravelCostPerKm);
   }
@@ -237,13 +240,15 @@ export class MatchEngine {
   quotePatrol(teamId:string,originStationId:string,waypointNodeIds:string[]):MissionQuote {
     const station=this.missionOrigin(teamId,originStationId);
     if (waypointNodeIds.length>this.state.config.patrolMaxWaypoints) throw new Error("Too many patrol waypoints");
+    this.requireMissionTargetsWithinDeployment(station,waypointNodeIds);
     const route = routeThrough(this.state.map, [station.nodeId, ...waypointNodeIds, station.nodeId]);
-    return this.quote(route,this.speed("patrol"),this.state.config.patrolTravelCostPerKm,this.state.config.economy.unitCosts.patrol);
+    return this.quote(route,this.speed("patrol"),this.state.config.patrolTravelCostPerKm,this.unitCost(teamId,"patrol"));
   }
 
   async dispatchScout(teamId:string,originStationId:string,destinationNodeId:string,stayMinutes:number):Promise<Mission> {
     const station=this.missionOrigin(teamId,originStationId);
     if (stayMinutes<0||stayMinutes>this.state.config.scoutMaxStayMinutes) throw new Error("Scout stay exceeds limit");
+    this.requireMissionTargetsWithinDeployment(station,[destinationNodeId]);
     const outbound = shortestRoute(this.state.map, station.nodeId, destinationNodeId);
     const inbound = shortestRoute(this.state.map, destinationNodeId, station.nodeId);
     const route = { nodeIds: [...outbound.nodeIds, ...inbound.nodeIds.slice(1)], distanceKm: outbound.distanceKm + inbound.distanceKm };
@@ -257,17 +262,18 @@ export class MatchEngine {
   quoteScout(teamId:string,originStationId:string,destinationNodeId:string,stayMinutes:number):MissionQuote {
     const station=this.missionOrigin(teamId,originStationId);
     if (stayMinutes<0||stayMinutes>this.state.config.scoutMaxStayMinutes) throw new Error("Scout stay exceeds limit");
+    this.requireMissionTargetsWithinDeployment(station,[destinationNodeId]);
     const outbound = shortestRoute(this.state.map, station.nodeId, destinationNodeId);
     const inbound = shortestRoute(this.state.map, destinationNodeId, station.nodeId);
     const route = { nodeIds: [...outbound.nodeIds, ...inbound.nodeIds.slice(1)], distanceKm: outbound.distanceKm + inbound.distanceKm };
-    const quote = this.quote(route,this.speed("scout"),this.state.config.scoutTravelCostPerKm,this.state.config.economy.unitCosts.scout);
+    const quote = this.quote(route,this.speed("scout"),this.state.config.scoutTravelCostPerKm,this.unitCost(teamId,"scout"));
     quote.endsAtMinute += stayMinutes;
     return quote;
   }
 
   async dispatchConstruction(teamId:string,originStationId:string,targetNodeId:string):Promise<Station> {
     const station=this.constructionOrigin(teamId,originStationId,targetNodeId);
-    const resourceSpend=allocateResourceCost(this.resourceStorageForTeam(teamId),this.state.config.economy.towerCost);
+    const resourceSpend=allocateResourceCost(this.resourceStorageForTeam(teamId),this.towerCost(teamId));
     const outpost:Station={id:this.newId("outpost"),teamId,kind:"outpost",nodeId:targetNodeId,activeAtMinute:this.state.simMinute};
     const withdrawal=this.resourceWithdrawal(outpost.id,teamId,resourceSpend);
     await this.commit("outpost.built",{station:outpost,resourceSpend,...(withdrawal?{withdrawal}:{})});
@@ -278,7 +284,7 @@ export class MatchEngine {
   quoteConstruction(teamId:string,originStationId:string,targetNodeId:string):MissionQuote {
     const station=this.constructionOrigin(teamId,originStationId,targetNodeId);
     const route=shortestRoute(this.state.map,station.nodeId,targetNodeId);
-    return {routeNodeIds:route.nodeIds,startsAtMinute:this.state.simMinute,endsAtMinute:this.state.simMinute,totalDistanceKm:route.distanceKm,travelCost:0,resourceCost:structuredClone(this.state.config.economy.towerCost)};
+    return {routeNodeIds:route.nodeIds,startsAtMinute:this.state.simMinute,endsAtMinute:this.state.simMinute,totalDistanceKm:route.distanceKm,travelCost:0,resourceCost:this.towerCost(teamId)};
   }
 
   async dispatchBait(teamId:string,originStationId:string,targetNodeId:string):Promise<Bait> {
@@ -349,6 +355,16 @@ export class MatchEngine {
     return this.commitMission({teamId,type,station,route,segments,rate});
   }
 
+  private unitCost(teamId:string,type:UnitType):ResourceCost {
+    const purchaseIndex=this.state.missions.filter(mission=>mission.teamId===teamId&&mission.type===type).length;
+    return progressiveResourceCost(this.state.config.economy.unitCosts[type],this.state.config.economy.priceMultipliers[type],purchaseIndex);
+  }
+
+  private towerCost(teamId:string):ResourceCost {
+    const purchaseIndex=this.state.stations.filter(station=>station.teamId===teamId&&station.kind==="outpost").length;
+    return progressiveResourceCost(this.state.config.economy.towerCost,this.state.config.economy.priceMultipliers.tower,purchaseIndex);
+  }
+
   private quote(route: Route, speedKmPerHour: number, rate: number, extraCost: ResourceCost = {}): MissionQuote {
     const travelCost = Math.ceil(route.distanceKm * rate);
     return {
@@ -364,7 +380,7 @@ export class MatchEngine {
   private async commitMission(input:{teamId:string;type:UnitType;station:Station;route:Route;segments:TrajectorySegment[];rate:number}):Promise<Mission> {
     this.requireRunning();
     const travelCost = Math.ceil(input.route.distanceKm * input.rate);
-    const resourceCost=addResourceCosts({provisions:travelCost},this.state.config.economy.unitCosts[input.type]);
+    const resourceCost=addResourceCosts({provisions:travelCost},this.unitCost(input.teamId,input.type));
     const resourceSpend = allocateResourceCost(this.resourceStorageForTeam(input.teamId), resourceCost);
     const unit:Unit={id:this.newId(input.type),teamId:input.teamId,type:input.type,stationId:input.station.id};
     const mission: Mission = {
@@ -464,6 +480,11 @@ export class MatchEngine {
           id: this.newId("observation"), observedAtMinute: this.state.simMinute, nodeId,
           direction: this.directionForJourney(journey), kind: "bandit",
         };
+        const roadSegment=this.segmentAt(journey.segments,this.state.simMinute);
+        if (roadSegment?.mode==="travel"&&roadSegment.fromNodeId!==roadSegment.toNodeId) {
+          observation.roadFromNodeId=roadSegment.fromNodeId;
+          observation.roadToNodeId=roadSegment.toNodeId;
+        }
         const travelCondition=banditTravelCondition(journey,this.state.simMinute);
         if (travelCondition&&this.random01(`${key}:travel-condition`)<.65) observation.travelCondition=travelCondition;
         const payload: { detectionKey: string; observation: BufferedObservation; missionId?: string } = { detectionKey: key, observation };
@@ -635,6 +656,11 @@ export class MatchEngine {
   private missionOrigin(teamId:string,stationId:string):Station {
     this.requireRunning();
     return this.stationFor(stationId,teamId);
+  }
+  private requireMissionTargetsWithinDeployment(station:Station,targetNodeIds:string[]):void {
+    const distances=shortestDistances(this.state.map,station.nodeId);
+    const limit=station.kind==="base"?this.state.config.baseDeploymentKm:this.state.config.outpostDeploymentKm;
+    if (targetNodeIds.some(nodeId=>(distances.get(nodeId)??Infinity)>limit)) throw new Error("Mission target is beyond deployment range");
   }
   private constructionOrigin(teamId:string,stationId:string,targetNodeId:string):Station {
     const station=this.missionOrigin(teamId,stationId);

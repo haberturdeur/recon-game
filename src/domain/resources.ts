@@ -12,10 +12,11 @@ const paymentSources: Record<CostMaterial, ResourceKind> = {
 
 export const defaultEconomyConfig = (): EconomyConfig => ({
   unitCosts: {
-    scout: { currency: 10 },
-    patrol: { currency: 15 },
+    scout: { currency: 5 },
+    patrol: { currency: 6 },
   },
-  towerCost: { hide: 20, lumber: 10 },
+  towerCost: { hide: 8, lumber: 6 },
+  priceMultipliers:{scout:1.15,patrol:1.2,tower:1.4},
 });
 
 export function normalizeEconomyConfig(economy:EconomyConfig|undefined):EconomyConfig {
@@ -35,7 +36,22 @@ export function normalizeEconomyConfig(economy:EconomyConfig|undefined):EconomyC
       patrol:normalizeCost(economy.unitCosts.patrol),
     },
     towerCost:normalizeCost(economy.towerCost),
+    priceMultipliers:{
+      scout:economy.priceMultipliers?.scout??1.15,
+      patrol:economy.priceMultipliers?.patrol??1.2,
+      tower:economy.priceMultipliers?.tower??1.4,
+    },
   };
+}
+
+export function progressiveResourceCost(cost:ResourceCost,multiplier:number,purchaseIndex:number):ResourceCost {
+  if (!Number.isFinite(multiplier)||multiplier<1) throw new Error("Price multiplier must be at least 1");
+  if (!Number.isSafeInteger(purchaseIndex)||purchaseIndex<0) throw new Error("Purchase index is invalid");
+  const factor=multiplier**purchaseIndex;
+  return Object.fromEntries(Object.entries(cost).map(([material,quantity])=>[
+    material,
+    quantity===0?0:Math.max(1,Math.round(quantity!*factor)),
+  ])) as ResourceCost;
 }
 
 export const emptyResourceStorage = (): ResourceStorage => ({

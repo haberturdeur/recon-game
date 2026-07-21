@@ -5,7 +5,7 @@ const config:MiningPrototypeConfig={
   teams:6,viablePlayersPerTeam:5,runnersPerTeam:3,durationSeconds:7_200,
   oneWayTravelSeconds:60,depoSeconds:5,minesPerResource:3,trials:250,
   strength:1,intelligence:1,agility:1,luck:1,pityYield:false,balanceProfile:"inflated",
-  upgradePolicy:"balanced",upgradeBaseCost:30,upgradeCostGrowth:2.5,upgradeMaxLevel:3,upgradeUntilSeconds:3_600,
+  upgradePolicy:"balanced",upgradeMaxLevel:3,upgradeUntilSeconds:3_600,
 };
 
 const bold="\x1b[1m",dim="\x1b[2m",reset="\x1b[0m";
@@ -27,7 +27,7 @@ function render() {
   console.log(`card S/I/A/L          ${config.strength}/${config.intelligence}/${config.agility}/${config.luck}\n`);
   console.log(`pity yield            ${config.pityYield?"on":"off"}\n`);
   console.log(`balance profile       ${config.balanceProfile}\n`);
-  console.log(`upgrades              ${config.upgradePolicy}, cost ${config.upgradeBaseCost} × ${config.upgradeCostGrowth}^(level-1), until ${config.upgradeUntilSeconds/60} min\n`);
+  console.log(`upgrades              ${config.upgradePolicy}, card-capacity price, until ${config.upgradeUntilSeconds/60} min\n`);
   console.log(`${bold}Expected result per team${reset}`);
   for (const kind of resourceKinds) console.log(`${kind.padEnd(12)} gross ${number(result.grossResourcesPerTeam[kind]).padStart(6)}  spent ${number(result.upgradeSpendPerTeam[kind]).padStart(6)}  chest ${number(result.resourcesPerTeam[kind]).padStart(6)}`);
   console.log(`total                 gross ${number(result.grossTotalPerTeam)}  chest ${number(result.totalPerTeam)}`);
@@ -42,7 +42,7 @@ function render() {
   console.log(`${bold}[r/R]${reset}${dim} runners -/+${reset}  ${bold}[t/T]${reset}${dim} travel -/+10s${reset}  ${bold}[s/S]${reset}${dim} Strength -/+${reset}`);
   console.log(`${bold}[i/I]${reset}${dim} Intelligence -/+${reset} ${bold}[a/A]${reset}${dim} Agility -/+5${reset} ${bold}[l/L]${reset}${dim} Luck -/+5${reset}`);
   console.log(`${bold}[p]${reset}${dim} pity on/off${reset}`);
-  console.log(`${bold}[b]${reset}${dim} balance profile${reset}  ${bold}[u]${reset}${dim} upgrade strategy${reset}  ${bold}[c/C]${reset}${dim} cost -/+10${reset}  ${bold}[q]${reset}${dim} quit${reset}`);
+  console.log(`${bold}[b]${reset}${dim} balance profile${reset}  ${bold}[u]${reset}${dim} upgrade strategy${reset}  ${bold}[q]${reset}${dim} quit${reset}`);
 }
 
 emitKeypressEvents(process.stdin); if (process.stdin.isTTY) process.stdin.setRawMode(true);
@@ -57,7 +57,6 @@ process.stdin.on("keypress",(_text,key)=>{
   if (key.name==="p") config.pityYield=!config.pityYield;
   if (key.name==="b") config.balanceProfile=config.balanceProfile==="legacy"?"candidate":config.balanceProfile==="candidate"?"inflated":"legacy";
   if (key.name==="u") config.upgradePolicy=config.upgradePolicy==="none"?"balanced":config.upgradePolicy==="balanced"?"concentrated":config.upgradePolicy==="concentrated"?"strength-luck":"none";
-  if (key.name==="c") config.upgradeBaseCost=key.shift?config.upgradeBaseCost+10:Math.max(0,config.upgradeBaseCost-10);
   render();
 });
 render();

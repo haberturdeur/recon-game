@@ -8,7 +8,7 @@ import { configForMap } from "../domain/map-config.js";
 import { pointAlongEdge } from "../domain/graph.js";
 import { generateOrganicMap, type OrganicMapOptions } from "../domain/organic-map.js";
 import { simulatePlayers } from "../domain/player-simulator.js";
-import { resourceKinds } from "../domain/resources.js";
+import { defaultEconomyConfig, resourceKinds } from "../domain/resources.js";
 import type { DepoNotification, EconomyConfig, MatchState, Point, Report, ResourceCost, ResourceStorage, RoadMap, TeamConfig, TrajectorySegment } from "../domain/types.js";
 import { crossroadsPage, page } from "./page.js";
 import type { MatchRuntime } from "./runtime.js";
@@ -276,9 +276,18 @@ export function createReconServer(runtime: MatchRuntime, options: { newGameTeams
         const units=data.unitCosts;
         if (!units||typeof units!=="object"||Array.isArray(units)) throw new Error("Invalid unit costs");
         const values=units as Record<string,unknown>;
+        const defaults=defaultEconomyConfig().priceMultipliers;
+        const rawMultipliers=data.priceMultipliers;
+        if (rawMultipliers!==undefined&&(!rawMultipliers||typeof rawMultipliers!=="object"||Array.isArray(rawMultipliers))) throw new Error("Invalid price multipliers");
+        const multipliers=(rawMultipliers??{}) as Record<string,unknown>;
         const economy:EconomyConfig={
           unitCosts:{scout:resourceCost(values.scout,"scout unit cost"),patrol:resourceCost(values.patrol,"patrol unit cost")},
           towerCost:resourceCost(data.towerCost,"tower cost"),
+          priceMultipliers:{
+            scout:multipliers.scout===undefined?defaults.scout:requiredNumber(multipliers,"scout",1,10),
+            patrol:multipliers.patrol===undefined?defaults.patrol:requiredNumber(multipliers,"patrol",1,10),
+            tower:multipliers.tower===undefined?defaults.tower:requiredNumber(multipliers,"tower",1,10),
+          },
         };
         await runtime.execute(async engine=>{await engine.idempotent(requestId,async()=>engine.configureEconomy({
           economy,
@@ -341,10 +350,13 @@ export function createReconServer(runtime: MatchRuntime, options: { newGameTeams
         };
         if (!Array.isArray(data.resourceIncomeScenarios)||data.resourceIncomeScenarios.some(scenario=>!scenario||typeof scenario!=="object"||Array.isArray(scenario))) throw new Error("Resource income scenarios are invalid");
         const resourceIncomeScenarios=data.resourceIncomeScenarios.map(raw=>Object.fromEntries(resourceKinds.map(kind=>[kind,(raw as Record<string,unknown>)[kind]])) as ResourceStorage);
+        if (!data.startingResources||typeof data.startingResources!=="object"||Array.isArray(data.startingResources)) throw new Error("Starting resources are invalid");
+        const startingResources=Object.fromEntries(resourceKinds.map(kind=>[kind,(data.startingResources as Record<string,unknown>)[kind]])) as ResourceStorage;
         const result=await simulatePlayers({
           map:preview.map,config,team,ticksPerSecond:requiredNumber(data,"ticksPerSecond",.25,50),
           trials:requiredNumber(data,"trials",1,30,true),maxRealMinutes:requiredNumber(data,"maxRealMinutes",10,240,true),
           resourceIncomeScenarios,
+          startingResources,
           seed:`${preview.map.id}:${teamId}`,
         });
         json(response,200,{result}); return;

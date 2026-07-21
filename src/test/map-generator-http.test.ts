@@ -27,7 +27,8 @@ test("admin start locks the previewed map and speeds, then replay restores them"
     assert.match(adminAsset,/Simulace hráčů/);
     assert.match(adminAsset,/teoretická dolní mez/);
     assert.match(adminAsset,/nejlepší poměr nově garantovaně prohledaných míst/);
-    assert.match(adminAsset,/Analýza hlášení/);
+    assert.match(adminAsset,/Starší analýza hlášení/);
+    assert.match(adminAsset,/Strategie vedená hlášeními/);
     assert.match(adminAsset,/neomezenými zdroji/);
     assert.match(adminAsset,/simulation-matrix/);
     assert.match(adminAsset,/admin-shell/);
@@ -59,13 +60,15 @@ test("admin start locks the previewed map and speeds, then replay restores them"
       {provisions:5,silver:2,hide:1,lumber:1},
       {provisions:20,silver:10,hide:10,lumber:10},
     ];
-    const simulationResponse=await fetch(`${base}/api/admin/simulation/run`,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({mapPreviewId:selectedMapId,...defaultMovementSpeedsForMap(preview.map),teamId:"modra",ticksPerSecond:1,trials:1,maxRealMinutes:10,resourceIncomeScenarios})});
+    const startingResources={provisions:15,silver:15,hide:0,lumber:0};
+    const simulationResponse=await fetch(`${base}/api/admin/simulation/run`,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({mapPreviewId:selectedMapId,...defaultMovementSpeedsForMap(preview.map),teamId:"modra",ticksPerSecond:1,trials:1,maxRealMinutes:10,resourceIncomeScenarios,startingResources})});
     assert.equal(simulationResponse.status,200);
     const simulation=await simulationResponse.json() as {result:{campCandidates:number;unlimitedResourcesRun:boolean;summaries:Array<{policy:string;trials:number;resourceIncomeScenarioIndex:number|null}>}};
     assert.ok(simulation.result.campCandidates>0);
     assert.equal(simulation.result.unlimitedResourcesRun,true);
-    assert.deepEqual(simulation.result.summaries.map(summary=>summary.policy),["oracle","random","coverage","intelligence","oracle","random","coverage","intelligence","oracle","random","coverage","intelligence"]);
-    assert.equal(simulation.result.summaries.filter(summary=>summary.resourceIncomeScenarioIndex===null).length,4);
+    const policies=["oracle","random","coverage","intelligence","report-led"];
+    assert.deepEqual(simulation.result.summaries.map(summary=>summary.policy),Array.from({length:3},()=>policies).flat());
+    assert.equal(simulation.result.summaries.filter(summary=>summary.resourceIncomeScenarioIndex===null).length,5);
     assert.ok(simulation.result.summaries.every(summary=>summary.trials===1));
 
     const startResponse=await fetch(`${base}/api/admin/action`,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({mapPreviewId:selectedMapId,...speeds,action:"start",requestId:"start-generated"})});
@@ -82,7 +85,7 @@ test("admin start locks the previewed map and speeds, then replay restores them"
     assert.equal(lateApply.status,400);
     const lateSpeeds=await fetch(`${base}/api/admin/config/speeds`,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({...speeds,requestId:"late-speeds"})});
     assert.equal(lateSpeeds.status,400);
-    const lateSimulation=await fetch(`${base}/api/admin/simulation/run`,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({mapPreviewId:selectedMapId,...speeds,teamId:"modra",ticksPerSecond:1,trials:1,maxRealMinutes:10,resourceIncomeScenarios})});
+    const lateSimulation=await fetch(`${base}/api/admin/simulation/run`,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({mapPreviewId:selectedMapId,...speeds,teamId:"modra",ticksPerSecond:1,trials:1,maxRealMinutes:10,resourceIncomeScenarios,startingResources})});
     assert.equal(lateSimulation.status,400);
   } finally {
     await new Promise<void>((resolve,reject)=>server.close(error=>error?reject(error):resolve()));

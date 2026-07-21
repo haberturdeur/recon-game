@@ -34,7 +34,10 @@ function observationLine(state: MatchState, observation: BufferedObservation): s
     : observation.travelCondition==="weary"
       ? " Působil unaveně a zaprášeně z dlouhé cesty."
       : "";
-  return `${storyTime(observation.observedAtMinute)} — spatřen osamělý cestující ${where}, směřoval ${observation.direction}.${condition}`;
+  const roadFrom=observation.roadFromNodeId?state.map.nodes.find(node=>node.id===observation.roadFromNodeId):undefined;
+  const roadTo=observation.roadToNodeId?state.map.nodes.find(node=>node.id===observation.roadToNodeId):undefined;
+  const road=roadFrom&&roadTo?` na cestě mezi čtverci ${gridReference(state,roadFrom)} a ${gridReference(state,roadTo)}`:"";
+  return `${storyTime(observation.observedAtMinute)} — spatřen osamělý cestující ${where}${road}, směřoval ${observation.direction}.${condition}`;
 }
 
 export function mobileDebrief(

@@ -1,10 +1,25 @@
 import { createHash } from "node:crypto";
 import { MatchEngine } from "./engine.js";
-import { mapGridLayout, shortestDistances, shortestRoute, straightLineKm } from "./graph.js";
+import { mapGridLayout, shortestDistances, straightLineKm } from "./graph.js";
 import { allocateResourceCost, emptyResourceStorage, resourceKinds } from "./resources.js";
 import type { GameConfig, ResourceCost, ResourceStorage, RoadMap, TeamConfig } from "./types.js";
 
 export type SimulationPolicy="oracle"|"random"|"coverage"|"intelligence"|"report-led";
+
+export interface ResourceDeposit {
+  realMinute:number;
+  resources:ResourceStorage;
+}
+
+export interface ReportLedStrategyOptions {
+  evidencePatrols:number;
+  patrolWaypoints:number;
+  maxEvidenceOutposts:number;
+  firstScoutClues:number;
+  additionalScoutClues:number;
+  scoutsPerWave:number;
+  maxScouts:number;
+}
 
 export interface SimulationOptions {
   map:RoadMap;
@@ -18,6 +33,9 @@ export interface SimulationOptions {
   policies?:SimulationPolicy[];
   startingResources?:ResourceStorage;
   includeUnlimitedResources?:boolean;
+  resourceDepositSchedules?:ResourceDeposit[][][];
+  reportLedStrategy?:Partial<ReportLedStrategyOptions>;
+  includeTrialDetails?:boolean;
 }
 
 export interface SimulationPolicySummary {
@@ -48,6 +66,22 @@ export interface PlayerSimulationResult {
   resourceIncomeScenarios:ResourceStorage[];
   unlimitedResourcesRun:boolean;
   summaries:SimulationPolicySummary[];
+  trialDetails?:SimulationTrialDetail[];
+}
+
+export interface SimulationTrialDetail {
+  policy:SimulationPolicy;
+  resourceIncomeScenarioIndex:number|null;
+  campNodeId:string;
+  solved:boolean;
+  realMinutes:number;
+  missions:number;
+  activeMissions:number;
+  reportLedScoutsSent:number;
+  reportLedOutpostsBuilt:number;
+  finalCampRank:number|null;
+  campReserved:boolean;
+  campReachable:boolean;
 }
 
 interface TrialResult {
@@ -64,6 +98,12 @@ interface TrialResult {
   baitsBuilt:number;
   finalCampRank:number|null;
   finalPlausibleCandidates:number|null;
+  campNodeId:string;
+  activeMissions:number;
+  reportLedScoutsSent:number;
+  reportLedOutpostsBuilt:number;
+  campReserved:boolean;
+  campReachable:boolean;
 }
 
 interface CoveragePlan {
@@ -75,12 +115,21 @@ interface SimulationModel {
   candidates:ReturnType<typeof campCandidates>;
   coverageByType:{scout:Map<string,Set<string>>;patrol:Map<string,Set<string>>;outpost:Map<string,Set<string>>};
   baseDistances:Map<string,number>;
-  firstHopToCandidate:Map<string,Map<string,{x:number;y:number}>>;
+  candidateDistances:Map<string,Map<string,number>>;
   minimumX:number;
   minimumY:number;
 }
 
 const decisionIntervalRealMinutes=.25;
+const defaultReportLedStrategy:ReportLedStrategyOptions={
+  evidencePatrols:0,
+  patrolWaypoints:1,
+  maxEvidenceOutposts:2,
+  firstScoutClues:3,
+  additionalScoutClues:1,
+  scoutsPerWave:4,
+  maxScouts:10,
+};
 
 function deterministicRandom(seed:string) {
   let state=createHash("sha256").update(seed).digest().readUInt32BE(0);
@@ -110,12 +159,30 @@ function createResourceAccrual(storage:()=>ResourceStorage,income:ResourceStorag
   const earned=emptyResourceStorage();
   const credited=emptyResourceStorage();
   return {
-    tick() {
+    tick(_elapsedRealMinutes:number) {
       for (const kind of resourceKinds) {
         earned[kind]+=income[kind]/(60*ticksPerSecond);
         const target=Math.floor(earned[kind]+1e-9);
         const amount=target-credited[kind];
         if (amount>0) { storage()[kind]+=amount; credited[kind]=target; }
+      }
+    },
+    credited,
+  };
+}
+
+function createTimedResourceDeposits(storage:()=>ResourceStorage,schedule:ResourceDeposit[]) {
+  const credited=emptyResourceStorage();
+  let next=0;
+  return {
+    tick(elapsedRealMinutes:number) {
+      while (next<schedule.length&&schedule[next]!.realMinute<=elapsedRealMinutes+1e-9) {
+        for (const kind of resourceKinds) {
+          const amount=schedule[next]!.resources[kind];
+          storage()[kind]+=amount;
+          credited[kind]+=amount;
+        }
+        next+=1;
       }
     },
     credited,
@@ -154,8 +221,8 @@ function updateIntelligenceFromReports(engine:MatchEngine,teamId:string,model:Si
   let banditReports=0;
   for (const report of engine.state.reports.filter(candidate=>candidate.teamId===teamId&&!processed.has(candidate.id))) {
     processed.add(report.id);
-    const one=report.structured.observation as {kind?:string;nodeId?:string;direction?:string;travelCondition?:"fresh"|"weary"}|undefined;
-    const many=report.structured.observations as Array<{kind?:string;nodeId?:string;direction?:string;travelCondition?:"fresh"|"weary"}>|undefined;
+    const one=report.structured.observation as {kind?:string;nodeId?:string;direction?:string;travelCondition?:"fresh"|"weary";roadFromNodeId?:string;roadToNodeId?:string}|undefined;
+    const many=report.structured.observations as Array<{kind?:string;nodeId?:string;direction?:string;travelCondition?:"fresh"|"weary";roadFromNodeId?:string;roadToNodeId?:string}>|undefined;
     for (const observation of one?[one]:(many??[])) {
       if (observation.kind!=="bandit"||typeof observation.nodeId!=="string") continue;
       if (combineEvidence&&observation.travelCondition===undefined) continue;
@@ -175,16 +242,25 @@ function updateIntelligenceFromReports(engine:MatchEngine,teamId:string,model:Si
         const distance=Math.hypot(dx,dy);
         const rangeLikelihood=Math.max(0,1-distance/Math.max(1,maximumDistance));
         const alignment=!direction||distance<1e-9?1:(dx*direction.x+dy*direction.y)/(distance*Math.hypot(direction.x,direction.y));
-        const firstHop=model.firstHopToCandidate.get(node.id)?.get(candidate.id);
-        const hopDistance=firstHop?Math.hypot(firstHop.x,firstHop.y):0;
-        const routeAlignment=!direction||!firstHop||hopDistance<1e-9?1:(firstHop.x*direction.x+firstHop.y*direction.y)/(hopDistance*Math.hypot(direction.x,direction.y));
+        const distances=model.candidateDistances.get(candidate.id);
+        const fromDistance=observation.roadFromNodeId?distances?.get(observation.roadFromNodeId):undefined;
+        const toDistance=observation.roadToNodeId?distances?.get(observation.roadToNodeId):undefined;
+        const roadDelta=fromDistance!==undefined&&toDistance!==undefined
+          ? Math.max(-1,Math.min(1,(toDistance-fromDistance)/Math.max(1,Math.abs(toDistance-fromDistance))))
+          : undefined;
         const axisLikelihood=combineEvidence
-          ? observation.travelCondition==="weary"?(routeAlignment+1)/2:(1-routeAlignment)/2
+          ? roadDelta===undefined
+            ? observation.travelCondition==="weary"?(alignment+1)/2:(1-alignment)/2
+            : observation.travelCondition==="weary"?(1-roadDelta)/2:(roadDelta+1)/2
           : observation.travelCondition==="weary"?(alignment+1)/2:observation.travelCondition==="fresh"?(1-alignment)/2:Math.abs(alignment);
-        const evidence=combineEvidence ? axisLikelihood**4 : (.5+.5*rangeLikelihood)*(.2+.8*axisLikelihood**2);
+        const evidence=combineEvidence ? .05+.95*axisLikelihood**4 : (.5+.5*rangeLikelihood)*(.2+.8*axisLikelihood**2);
         priority.set(candidate.id,combineEvidence
-          ? (priority.get(candidate.id)??1)+evidence
+          ? (priority.get(candidate.id)??1)*evidence
           : (priority.get(candidate.id)??1)+12*evidence);
+      }
+      if (combineEvidence) {
+        const maximum=Math.max(...priority.values());
+        if (maximum>0) for (const [candidateId,value] of priority) priority.set(candidateId,value/maximum);
       }
     }
   }
@@ -208,7 +284,11 @@ function chooseTarget(input:{
     const duration=input.durationByTarget?.get(target.id)??1;
     const coverageScore=useful.length/Math.max(1,duration);
     const intelligenceScore=input.intelligencePriority?.get(target.id)??1;
-    return {target,useful,score:input.policy==="intelligence"||input.policy==="report-led"?intelligenceScore*(1+coverageScore):coverageScore};
+    const posteriorMass=useful.reduce((sum,id)=>sum+(input.intelligencePriority?.get(id)??0),0);
+    const score=input.policy==="report-led"
+      ? posteriorMass/(1+duration/60)
+      : input.policy==="intelligence"?intelligenceScore*(1+coverageScore):coverageScore;
+    return {target,useful,score};
   }).filter(choice=>choice.useful.length>0&&(input.affordableTarget?.(choice.target)??true));
   if (choices.length===0) return undefined;
   if (input.policy==="random") return choices[Math.floor(input.random()*choices.length)]!;
@@ -228,6 +308,7 @@ async function dispatchAction(input:{
   random:()=>number;
   baseDistances:Map<string,number>;
   intelligencePriority?:Map<string,number>|undefined;
+  patrolWaypointLimit?:number;
 }) {
   const common={policy:input.policy,candidates:input.candidates,covered:input.covered,reserved:input.reserved,random:input.random,intelligencePriority:input.intelligencePriority};
   const originStationId=`base-${input.teamId}`;
@@ -236,8 +317,37 @@ async function dispatchAction(input:{
     ((input.baseDistances.get(target.id)??Infinity)*2/input.engine.state.config.speedKmPerHour[type]*60)+fixedMinutes,
   ]));
   if (input.type==="scout") {
+    if (input.policy==="report-led"||input.policy==="coverage") {
+      const stations=input.engine.state.stations.filter(station=>station.teamId===input.teamId);
+      const choices=stations.flatMap(station=>{
+        const distances=shortestDistances(input.engine.state.map,station.nodeId);
+        const limit=station.kind==="base"?input.engine.state.config.baseDeploymentKm:input.engine.state.config.outpostDeploymentKm;
+        return input.candidates.flatMap(target=>{
+          const distance=distances.get(target.id)??Infinity;
+          if (distance>limit) return [];
+          const coverage=input.coverageByType.scout.get(target.id)??new Set<string>();
+          const useful=[...coverage].filter(id=>!input.covered.has(id)&&!input.reserved.has(id));
+          if (useful.length===0) return [];
+          const quote=input.engine.quoteScout(input.teamId,station.id,target.id,1);
+          if (!canAfford(input.engine.resourceStorageForTeam(input.teamId),quote.resourceCost)) return [];
+          const posteriorMass=useful.reduce((sum,id)=>sum+(input.intelligencePriority?.get(id)??0),0);
+          const duration=distance*2/input.engine.state.config.speedKmPerHour.scout*60+1;
+          const score=input.policy==="report-led"?posteriorMass/(1+duration/60):useful.length/(1+duration/60);
+          return [{station,target,useful,score}];
+        });
+      });
+      const choice=choices.sort((a,b)=>b.score-a.score||b.useful.length-a.useful.length||a.target.id.localeCompare(b.target.id)||a.station.id.localeCompare(b.station.id))[0];
+      if (!choice) return false;
+      const mission=await input.engine.dispatchScout(input.teamId,choice.station.id,choice.target.id,1);
+      choice.useful.forEach(id=>input.reserved.add(id));
+      input.plans.set(mission.id,{coverageAtMinute:mission.endsAtMinute,campNodeIds:new Set(choice.useful)});
+      return true;
+    }
     const stayMinutes=input.policy==="intelligence"?input.engine.state.config.scoutMaxStayMinutes:1;
-    const choice=chooseTarget({...common,coverageByTarget:input.coverageByType.scout,durationByTarget:durationByTarget("scout",stayMinutes),affordableTarget:target=>canAfford(input.engine.resourceStorageForTeam(input.teamId),input.engine.quoteScout(input.teamId,originStationId,target.id,stayMinutes).resourceCost)});
+    const choice=chooseTarget({...common,coverageByTarget:input.coverageByType.scout,durationByTarget:durationByTarget("scout",stayMinutes),affordableTarget:target=>{
+      try { return canAfford(input.engine.resourceStorageForTeam(input.teamId),input.engine.quoteScout(input.teamId,originStationId,target.id,stayMinutes).resourceCost); }
+      catch { return false; }
+    }});
     if (!choice) return false;
     const mission=await input.engine.dispatchScout(input.teamId,originStationId,choice.target.id,stayMinutes);
     choice.useful.forEach(id=>input.reserved.add(id));
@@ -246,18 +356,95 @@ async function dispatchAction(input:{
   }
   if (input.type==="patrol") {
     const waypointIds:string[]=[]; const coveredByMission=new Set<string>();
-    for (let index=0;index<input.engine.state.config.patrolMaxWaypoints;index+=1) {
+    const waypointLimit=Math.min(input.engine.state.config.patrolMaxWaypoints,input.patrolWaypointLimit??input.engine.state.config.patrolMaxWaypoints);
+    for (let index=0;index<waypointLimit;index+=1) {
       const localReserved=new Set([...input.reserved,...coveredByMission]);
-      const choice=chooseTarget({...common,reserved:localReserved,coverageByTarget:input.coverageByType.patrol,durationByTarget:durationByTarget("patrol"),affordableTarget:target=>canAfford(input.engine.resourceStorageForTeam(input.teamId),input.engine.quotePatrol(input.teamId,originStationId,[...waypointIds,target.id]).resourceCost)});
+      const choice=chooseTarget({...common,reserved:localReserved,coverageByTarget:input.coverageByType.patrol,durationByTarget:durationByTarget("patrol"),affordableTarget:target=>{
+        try { return canAfford(input.engine.resourceStorageForTeam(input.teamId),input.engine.quotePatrol(input.teamId,originStationId,[...waypointIds,target.id]).resourceCost); }
+        catch { return false; }
+      }});
       if (!choice) break;
       const tentative=[...waypointIds,choice.target.id];
-      if (!canAfford(input.engine.resourceStorageForTeam(input.teamId),input.engine.quotePatrol(input.teamId,originStationId,tentative).resourceCost)) break;
+      try {
+        if (!canAfford(input.engine.resourceStorageForTeam(input.teamId),input.engine.quotePatrol(input.teamId,originStationId,tentative).resourceCost)) break;
+      } catch { break; }
       waypointIds.push(choice.target.id); choice.useful.forEach(id=>coveredByMission.add(id));
     }
     if (waypointIds.length===0) return false;
     const mission=await input.engine.dispatchPatrol(input.teamId,originStationId,waypointIds);
     coveredByMission.forEach(id=>input.reserved.add(id));
     input.plans.set(mission.id,{coverageAtMinute:mission.endsAtMinute,campNodeIds:coveredByMission});
+    return true;
+  }
+  if (input.policy==="coverage") {
+    const stations=input.engine.state.stations.filter(station=>station.teamId===input.teamId);
+    const occupied=new Set(stations.map(station=>station.nodeId));
+    const unresolved=new Set(input.candidates.map(candidate=>candidate.id).filter(id=>!input.covered.has(id)&&!input.reserved.has(id)));
+    const searchableFrom=(nodeId:string,limit:number)=>{
+      const distances=shortestDistances(input.engine.state.map,nodeId);
+      const result=new Set<string>();
+      for (const target of input.candidates) {
+        if ((distances.get(target.id)??Infinity)>limit) continue;
+        for (const campId of input.coverageByType.scout.get(target.id)??[]) if (unresolved.has(campId)) result.add(campId);
+      }
+      return result;
+    };
+    const currentlyReachable=new Set<string>();
+    const currentDistanceToCamp=new Map<string,number>();
+    for (const station of stations) {
+      const limit=station.kind==="base"?input.engine.state.config.baseDeploymentKm:input.engine.state.config.outpostDeploymentKm;
+      for (const campId of searchableFrom(station.nodeId,limit)) currentlyReachable.add(campId);
+      const distances=shortestDistances(input.engine.state.map,station.nodeId);
+      for (const campId of unresolved) currentDistanceToCamp.set(campId,Math.min(currentDistanceToCamp.get(campId)??Infinity,distances.get(campId)??Infinity));
+    }
+    const choices=stations.flatMap(station=>{
+      const distances=shortestDistances(input.engine.state.map,station.nodeId);
+      const limit=station.kind==="base"?input.engine.state.config.baseDeploymentKm:input.engine.state.config.outpostDeploymentKm;
+      return input.engine.state.map.nodes.flatMap(target=>{
+        if (occupied.has(target.id)||(distances.get(target.id)??Infinity)>limit) return [];
+        let quote;
+        try { quote=input.engine.quoteConstruction(input.teamId,station.id,target.id); }
+        catch { return []; }
+        if (!canAfford(input.engine.resourceStorageForTeam(input.teamId),quote.resourceCost)) return [];
+        const futureReach=searchableFrom(target.id,input.engine.state.config.outpostDeploymentKm);
+        const expanded=[...futureReach].filter(id=>!currentlyReachable.has(id));
+        const targetDistances=shortestDistances(input.engine.state.map,target.id);
+        const progress=[...unresolved].reduce((sum,campId)=>sum+Math.max(0,(currentDistanceToCamp.get(campId)??Infinity)-(targetDistances.get(campId)??Infinity)),0);
+        if (expanded.length===0&&!(progress>0)) return [];
+        const direct=[...(input.coverageByType.outpost.get(target.id)??[])].filter(id=>unresolved.has(id));
+        return [{station,target,score:expanded.length*10_000+direct.length*100+progress}];
+      });
+    });
+    const choice=choices.sort((left,right)=>right.score-left.score||left.target.id.localeCompare(right.target.id)||left.station.id.localeCompare(right.station.id))[0];
+    if (!choice) return false;
+    await input.engine.dispatchConstruction(input.teamId,choice.station.id,choice.target.id);
+    for (const candidateId of input.coverageByType.outpost.get(choice.target.id)??[]) input.covered.add(candidateId);
+    return true;
+  }
+  if (input.policy==="report-led") {
+    const stations=input.engine.state.stations.filter(station=>station.teamId===input.teamId);
+    const occupied=new Set(stations.map(station=>station.nodeId));
+    const degree=new Map(input.engine.state.map.nodes.map(node=>[node.id,0]));
+    for (const edge of input.engine.state.map.edges) { degree.set(edge.a,(degree.get(edge.a)??0)+1);degree.set(edge.b,(degree.get(edge.b)??0)+1); }
+    const choices=stations.flatMap(station=>{
+      const distances=shortestDistances(input.engine.state.map,station.nodeId);
+      const limit=station.kind==="base"?input.engine.state.config.baseDeploymentKm:input.engine.state.config.outpostDeploymentKm;
+      return input.engine.state.map.nodes.flatMap(target=>{
+        if (occupied.has(target.id)||(distances.get(target.id)??Infinity)>limit) return [];
+        const quote=input.engine.quoteConstruction(input.teamId,station.id,target.id);
+        if (!canAfford(input.engine.resourceStorageForTeam(input.teamId),quote.resourceCost)) return [];
+        const frontier=input.baseDistances.get(target.id)??0;
+        const futureDistances=shortestDistances(input.engine.state.map,target.id);
+        const posteriorReach=input.candidates.reduce((sum,candidate)=>
+          sum+((futureDistances.get(candidate.id)??Infinity)<=input.engine.state.config.outpostDeploymentKm
+            ? input.intelligencePriority?.get(candidate.id)??0 : 0),0);
+        return [{station,target,score:posteriorReach*100+(1+(degree.get(target.id)??0))*(1+frontier/Math.max(1,input.engine.state.config.baseDeploymentKm))}];
+      });
+    });
+    const choice=choices.sort((a,b)=>b.score-a.score||a.target.id.localeCompare(b.target.id)||a.station.id.localeCompare(b.station.id))[0];
+    if (!choice) return false;
+    await input.engine.dispatchConstruction(input.teamId,choice.station.id,choice.target.id);
+    for (const candidateId of input.coverageByType.outpost.get(choice.target.id)??[]) input.covered.add(candidateId);
     return true;
   }
   const reachable=new Map([...input.coverageByType.outpost].filter(([nodeId])=>(input.baseDistances.get(nodeId)??Infinity)<=input.engine.state.config.baseDeploymentKm));
@@ -309,28 +496,72 @@ async function runTrial(options:SimulationOptions,model:SimulationModel,policy:S
     : structuredClone(options.startingResources??emptyResourceStorage());
   const teamStorage=()=>engine.resourceStorageForTeam(team.id);
   const startingResources=structuredClone(teamStorage());
-  const accrual=resourceIncomePerRealMinute?createResourceAccrual(teamStorage,resourceIncomePerRealMinute,options.ticksPerSecond):undefined;
+  const depositSchedule=resourceIncomeScenarioIndex===null?undefined:options.resourceDepositSchedules?.[resourceIncomeScenarioIndex]?.[trialIndex];
+  const resourceProvider=depositSchedule
+    ? createTimedResourceDeposits(teamStorage,depositSchedule)
+    : resourceIncomePerRealMinute?createResourceAccrual(teamStorage,resourceIncomePerRealMinute,options.ticksPerSecond):undefined;
   await engine.start();
 
   const startMinute=engine.state.simMinute;
+  resourceProvider?.tick(0);
   const maximumMinute=startMinute+options.maxRealMinutes*60*options.ticksPerSecond;
   const resourceResult=()=>{
     const remaining=structuredClone(teamStorage());
-    const available=unlimitedResources?startingResources:Object.fromEntries(resourceKinds.map(kind=>[kind,startingResources[kind]+accrual!.credited[kind]])) as ResourceStorage;
+    const available=unlimitedResources?startingResources:Object.fromEntries(resourceKinds.map(kind=>[kind,startingResources[kind]+resourceProvider!.credited[kind]])) as ResourceStorage;
     return {resourcesSpent:resourceDifference(available,remaining),resourcesRemaining:unlimitedResources?null:remaining};
   };
+  const trialDiagnostics=(reserved:Set<string>,reportLedScoutsSent=0,reportLedOutpostsBuilt=0)=>{
+    const campReachable=engine.state.stations.filter(station=>station.teamId===team.id).some(station=>{
+      const distances=shortestDistances(engine.state.map,station.nodeId);
+      const limit=station.kind==="base"?engine.state.config.baseDeploymentKm:engine.state.config.outpostDeploymentKm;
+      return model.candidates.some(target=>(distances.get(target.id)??Infinity)<=limit&&(model.coverageByType.scout.get(target.id)?.has(campNodeId)??false));
+    });
+    return {
+      campNodeId,
+      activeMissions:engine.state.missions.filter(mission=>mission.status==="active").length,
+      reportLedScoutsSent,
+      reportLedOutpostsBuilt,
+      campReserved:reserved.has(campNodeId),
+      campReachable,
+    };
+  };
   if (policy==="oracle") {
-    let dispatched=false; let nextDecisionMinute=startMinute;
+    let dispatched=false; let outpostsBuilt=0; let nextDecisionMinute=startMinute;
     while (engine.state.simMinute<maximumMinute&&!engine.state.reports.some(report=>reportContainsCamp(report.structured))) {
       if (!dispatched&&engine.state.simMinute>=nextDecisionMinute) {
-        const quote=engine.quoteScout(team.id,`base-${team.id}`,campNodeId,1);
-        if (canAfford(teamStorage(),quote.resourceCost)) { await engine.dispatchScout(team.id,`base-${team.id}`,campNodeId,1); dispatched=true; }
+        const stations=engine.state.stations.filter(station=>station.teamId===team.id);
+        const reachable=stations.flatMap(station=>{
+          try {
+            const quote=engine.quoteScout(team.id,station.id,campNodeId,1);
+            return [{station,quote,distance:shortestDistances(engine.state.map,station.nodeId).get(campNodeId)??Infinity}];
+          } catch { return []; }
+        }).sort((left,right)=>left.distance-right.distance);
+        const scout=reachable.find(choice=>canAfford(teamStorage(),choice.quote.resourceCost));
+        if (scout) {
+          await engine.dispatchScout(team.id,scout.station.id,campNodeId,1); dispatched=true;
+        } else if (reachable.length===0) {
+          const occupied=new Set(stations.map(station=>station.nodeId));
+          const construction=stations.flatMap(station=>{
+            const distances=shortestDistances(engine.state.map,station.nodeId);
+            const limit=station.kind==="base"?engine.state.config.baseDeploymentKm:engine.state.config.outpostDeploymentKm;
+            return engine.state.map.nodes.flatMap(target=>{
+              if (occupied.has(target.id)||(distances.get(target.id)??Infinity)>limit) return [];
+              try {
+                const quote=engine.quoteConstruction(team.id,station.id,target.id);
+                if (!canAfford(teamStorage(),quote.resourceCost)) return [];
+                return [{station,target,campDistance:model.candidateDistances.get(campNodeId)?.get(target.id)??Infinity}];
+              } catch { return []; }
+            });
+          }).sort((left,right)=>left.campDistance-right.campDistance||left.target.id.localeCompare(right.target.id));
+          const next=construction[0];
+          if (next) { await engine.dispatchConstruction(team.id,next.station.id,next.target.id); outpostsBuilt+=1; }
+        }
         nextDecisionMinute+=decisionIntervalRealMinutes*60*options.ticksPerSecond;
       }
-      await engine.tick(1); accrual?.tick();
+      await engine.tick(1); resourceProvider?.tick((engine.state.simMinute-startMinute)/(60*options.ticksPerSecond));
     }
     const solved=engine.state.reports.some(report=>reportContainsCamp(report.structured));
-    return {policy,solved,realMinutes:(engine.state.simMinute-startMinute)/(60*options.ticksPerSecond),unitsDispatched:dispatched?1:0,missions:engine.state.missions.length,resourceIncomeScenarioIndex,resourceIncomePerRealMinute,...resourceResult(),banditReportsUsed:0,baitsBuilt:0,finalCampRank:null,finalPlausibleCandidates:null};
+    return {policy,solved,realMinutes:(engine.state.simMinute-startMinute)/(60*options.ticksPerSecond),unitsDispatched:dispatched?1:0,missions:engine.state.missions.length,resourceIncomeScenarioIndex,resourceIncomePerRealMinute,...resourceResult(),banditReportsUsed:0,baitsBuilt:0,finalCampRank:null,finalPlausibleCandidates:null,...trialDiagnostics(new Set(),0,outpostsBuilt)};
   }
 
   const {candidates,baseDistances,coverageByType}=model;
@@ -339,12 +570,14 @@ async function runTrial(options:SimulationOptions,model:SimulationModel,policy:S
   const processedReports=new Set<string>();
   const degree=new Map(engine.state.map.nodes.map(node=>[node.id,0]));
   for (const edge of engine.state.map.edges) { degree.set(edge.a,(degree.get(edge.a)??0)+1); degree.set(edge.b,(degree.get(edge.b)??0)+1); }
-  const intelligencePriority=new Map(engine.state.map.nodes.map(node=>[node.id,policy==="report-led"?1:1+(degree.get(node.id)??0)**2]));
+  const intelligencePriority=new Map(candidates.map(node=>[node.id,policy==="report-led"?1:1+(degree.get(node.id)??0)**2]));
   let nextDecisionMinute=startMinute;
   let unitsDispatched=0; let banditReportsUsed=0;
   let reportLedPatrolsSent=0;
+  let reportLedOutpostsBuilt=0;
   let reportLedReportsAtLastScoutWave=0;
   let reportLedScoutsSent=0;
+  const reportLedStrategy={...defaultReportLedStrategy,...options.reportLedStrategy};
 
   while (engine.state.simMinute<maximumMinute&&!engine.state.reports.some(report=>reportContainsCamp(report.structured))) {
     for (const [missionId,plan] of [...plans]) {
@@ -355,32 +588,34 @@ async function runTrial(options:SimulationOptions,model:SimulationModel,policy:S
     if (engine.state.simMinute>=nextDecisionMinute) {
       if (policy==="report-led") {
         const common={engine,teamId:team.id,policy,candidates,coverageByType,covered,reserved,plans,random,baseDistances,intelligencePriority};
-        for (let attempt=0;attempt<candidates.length;attempt+=1) {
+        while (reportLedOutpostsBuilt<reportLedStrategy.maxEvidenceOutposts) {
           if (!await dispatchAction({...common,type:"outpost"})) break;
+          reportLedOutpostsBuilt+=1;
         }
-        while (reportLedPatrolsSent<2&&banditReportsUsed<3) {
-          const dispatched=await dispatchAction({...common,type:"patrol"});
+        while (reportLedPatrolsSent<reportLedStrategy.evidencePatrols) {
+          const dispatched=await dispatchAction({...common,type:"patrol",patrolWaypointLimit:reportLedStrategy.patrolWaypoints});
           if (!dispatched) break;
           unitsDispatched+=1; reportLedPatrolsSent+=1;
         }
-        const evidenceReady=banditReportsUsed>=8&&reportLedScoutsSent<8&&
-          (reportLedReportsAtLastScoutWave===0||banditReportsUsed>=reportLedReportsAtLastScoutWave+5);
+        const evidenceReady=banditReportsUsed>=reportLedStrategy.firstScoutClues&&reportLedScoutsSent<reportLedStrategy.maxScouts&&
+          (reportLedReportsAtLastScoutWave===0||banditReportsUsed>=reportLedReportsAtLastScoutWave+reportLedStrategy.additionalScoutClues);
         let scoutsInWave=0;
-        const waveLimit=Math.min(2,8-reportLedScoutsSent);
+        const waveLimit=Math.min(reportLedStrategy.scoutsPerWave,reportLedStrategy.maxScouts-reportLedScoutsSent);
         while (evidenceReady&&scoutsInWave<waveLimit) {
           if (!await dispatchAction({...common,type:"scout"})) break;
           unitsDispatched+=1; scoutsInWave+=1; reportLedScoutsSent+=1;
         }
         if (scoutsInWave>0) reportLedReportsAtLastScoutWave=banditReportsUsed;
       } else {
-        for (const type of ["scout","patrol","outpost"] as const) {
+        const actionTypes=policy==="coverage"?["scout","outpost"] as const:["scout","patrol","outpost"] as const;
+        for (const type of actionTypes) {
           const dispatched=await dispatchAction({engine,teamId:team.id,type,policy,candidates,coverageByType,covered,reserved,plans,random,baseDistances,intelligencePriority:policy==="intelligence"?intelligencePriority:undefined});
           if (dispatched&&type!=="outpost") unitsDispatched+=1;
         }
       }
       nextDecisionMinute+=decisionIntervalRealMinutes*60*options.ticksPerSecond;
     }
-    await engine.tick(1); accrual?.tick();
+    await engine.tick(1); resourceProvider?.tick((engine.state.simMinute-startMinute)/(60*options.ticksPerSecond));
   }
   const solved=engine.state.reports.some(report=>reportContainsCamp(report.structured));
   return {
@@ -393,6 +628,7 @@ async function runTrial(options:SimulationOptions,model:SimulationModel,policy:S
       finalCampRank:[...intelligencePriority].sort((left,right)=>right[1]-left[1]||left[0].localeCompare(right[0])).findIndex(([candidateId])=>candidateId===campNodeId)+1,
       finalPlausibleCandidates:[...intelligencePriority.values()].filter(score=>score>=Math.max(...intelligencePriority.values())*.75).length,
     }:{finalCampRank:null,finalPlausibleCandidates:null}),
+    ...trialDiagnostics(reserved,reportLedScoutsSent,reportLedOutpostsBuilt),
   };
 }
 
@@ -425,19 +661,30 @@ export async function simulatePlayers(options:SimulationOptions):Promise<PlayerS
   if (options.maxRealMinutes<10||options.maxRealMinutes>240) throw new Error("Simulation duration must be between 10 and 240 minutes");
   if (options.ticksPerSecond<.25||options.ticksPerSecond>50) throw new Error("TPS must be between 0.25 and 50");
   if (options.resourceIncomeScenarios.length<1||options.resourceIncomeScenarios.length>6||options.resourceIncomeScenarios.some(scenario=>resourceKinds.some(kind=>!Number.isFinite(scenario[kind])||scenario[kind]<0||scenario[kind]>10_000))) throw new Error("Resource income scenarios are invalid");
+  if (options.resourceDepositSchedules) {
+    if (options.resourceDepositSchedules.length!==options.resourceIncomeScenarios.length||options.resourceDepositSchedules.some(schedules=>schedules.length!==options.trials)) throw new Error("Resource deposit schedules must match scenarios and trials");
+    for (const schedules of options.resourceDepositSchedules) for (const schedule of schedules) {
+      let previous=-Infinity;
+      for (const deposit of schedule) {
+        if (!Number.isFinite(deposit.realMinute)||deposit.realMinute<0||deposit.realMinute>options.maxRealMinutes||deposit.realMinute<previous||resourceKinds.some(kind=>!Number.isSafeInteger(deposit.resources[kind])||deposit.resources[kind]<0)) throw new Error("Resource deposit schedule is invalid");
+        previous=deposit.realMinute;
+      }
+    }
+  }
   if (options.startingResources&&resourceKinds.some(kind=>!Number.isSafeInteger(options.startingResources![kind])||options.startingResources![kind]<0)) throw new Error("Starting resources are invalid");
-  const defaultPolicies:SimulationPolicy[]=["oracle","random","coverage","intelligence"];
+  const reportLedStrategy={...defaultReportLedStrategy,...options.reportLedStrategy};
+  if (Object.values(reportLedStrategy).some(value=>!Number.isSafeInteger(value))||
+      reportLedStrategy.evidencePatrols<0||reportLedStrategy.maxEvidenceOutposts<0||
+      reportLedStrategy.patrolWaypoints<1||reportLedStrategy.firstScoutClues<1||reportLedStrategy.additionalScoutClues<1||
+      reportLedStrategy.scoutsPerWave<1||reportLedStrategy.maxScouts<1||reportLedStrategy.scoutsPerWave>reportLedStrategy.maxScouts) throw new Error("Report-led strategy options are invalid");
+  const defaultPolicies:SimulationPolicy[]=["oracle","random","coverage","intelligence","report-led"];
   const policies=options.policies??defaultPolicies;
   if (policies.length<1||new Set(policies).size!==policies.length||policies.some(policy=>!["oracle","random","coverage","intelligence","report-led"].includes(policy))) throw new Error("Simulation policies are invalid");
   const candidates=campCandidates(options.map,options.config);
   if (candidates.length===0) throw new Error("Simulation needs at least one camp candidate");
   const baseDistances=shortestDistances(options.map,options.map.defaultBaseNodeId);
-  const firstHopToCandidate=new Map(options.map.nodes.map(origin=>[origin.id,new Map(candidates.map(candidate=>{
-    const route=shortestRoute(options.map,origin.id,candidate.id);
-    const next=options.map.nodes.find(node=>node.id===route.nodeIds[1]);
-    return [candidate.id,next?{x:next.x-origin.x,y:next.y-origin.y}:{x:0,y:0}];
-  }))]));
-  const model:SimulationModel={candidates,baseDistances,firstHopToCandidate,minimumX:Math.min(...options.map.nodes.map(node=>node.x)),minimumY:Math.min(...options.map.nodes.map(node=>node.y)),coverageByType:{
+  const candidateDistances=new Map(candidates.map(candidate=>[candidate.id,shortestDistances(options.map,candidate.id)]));
+  const model:SimulationModel={candidates,baseDistances,candidateDistances,minimumX:Math.min(...options.map.nodes.map(node=>node.x)),minimumY:Math.min(...options.map.nodes.map(node=>node.y)),coverageByType:{
     scout:new Map(candidates.map(target=>[target.id,plannedCoverage(options.map,candidates,target.id,options.config.scoutSiteCampSearchKm)])),
     patrol:new Map(candidates.map(target=>[target.id,plannedCoverage(options.map,candidates,target.id,options.config.patrolCampSearchKm)])),
     outpost:new Map(options.map.nodes.map(target=>[target.id,plannedCoverage(options.map,candidates,target.id,options.config.outpostCampSearchKm)])),
@@ -452,8 +699,15 @@ export async function simulatePlayers(options:SimulationOptions):Promise<PlayerS
       await new Promise<void>(resolve=>setImmediate(resolve));
     }
   }
+  const trialDetails=results.map(result=>({
+    policy:result.policy,resourceIncomeScenarioIndex:result.resourceIncomeScenarioIndex,campNodeId:result.campNodeId,
+    solved:result.solved,realMinutes:result.realMinutes,missions:result.missions,activeMissions:result.activeMissions,
+    reportLedScoutsSent:result.reportLedScoutsSent,reportLedOutpostsBuilt:result.reportLedOutpostsBuilt,
+    finalCampRank:result.finalCampRank,campReserved:result.campReserved,campReachable:result.campReachable,
+  }));
   return {
     campCandidates:candidates.length,trials:options.trials,maxRealMinutes:options.maxRealMinutes,resourceIncomeScenarios:options.resourceIncomeScenarios,unlimitedResourcesRun:options.includeUnlimitedResources!==false,
     summaries:resourceScenarios.flatMap(index=>policies.map(policy=>summarize(policy,index,results))),
+    ...(options.includeTrialDetails?{trialDetails}:{}),
   };
 }

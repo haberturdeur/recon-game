@@ -27,10 +27,13 @@ export interface MiningPrototypeConfig {
   pityYield:boolean;
   balanceProfile:"legacy"|"candidate"|"inflated";
   upgradePolicy:"none"|"balanced"|"concentrated"|"strength-luck";
-  upgradeBaseCost:number;
-  upgradeCostGrowth:number;
   upgradeMaxLevel:number;
   upgradeUntilSeconds:number;
+}
+
+export interface MiningDeposit {
+  atSeconds:number;
+  resources:Record<ResourceKind,number>;
 }
 
 interface CardMineRuntime {
@@ -156,7 +159,7 @@ function mineVisit(config:MiningPrototypeConfig,mine:Mine,runner:Runner,arrivesA
 
 const upgradeResource:Record<StatKind,ResourceKind>={strength:"provisions",intelligence:"silver",agility:"hide",luck:"lumber"};
 
-function buyOneUpgrade(config:MiningPrototypeConfig,runner:Runner,chest:Record<ResourceKind,number>,spent:Record<ResourceKind,number>,upgrades:Record<StatKind,number>):void {
+function buyOneUpgrade(config:MiningPrototypeConfig,runner:Runner,spent:Record<ResourceKind,number>,upgrades:Record<StatKind,number>):void {
   if (config.upgradePolicy==="none") return;
   if (config.upgradePolicy==="concentrated"&&!runner.id.endsWith(":0")) return;
   const offset=(runner.team+runner.trip)%statKinds.length;
@@ -165,10 +168,10 @@ function buyOneUpgrade(config:MiningPrototypeConfig,runner:Runner,chest:Record<R
   for (const stat of choices) {
     const level=runner[stat];
     if (level>=config.upgradeMaxLevel) continue;
-    const cost=Math.ceil(config.upgradeBaseCost*config.upgradeCostGrowth**Math.max(0,level-1));
+    const cost=runner.strength;
     const resource=upgradeResource[stat];
-    if (chest[resource]<cost) continue;
-    chest[resource]-=cost; spent[resource]+=cost; runner[stat]+=1; upgrades[stat]+=1;
+    if (cost===0||runner.resources[resource]<cost) continue;
+    runner.resources[resource]-=cost; spent[resource]+=cost; runner[stat]+=1; upgrades[stat]+=1;
     return;
   }
 }
@@ -191,6 +194,7 @@ function runTrial(config:MiningPrototypeConfig,seed:number) {
   const teamGrossResources=Array.from({length:config.teams},emptyResources);
   const teamUpgradeSpend=Array.from({length:config.teams},emptyResources);
   const teamUpgrades=Array.from({length:config.teams},()=>({strength:0,intelligence:0,agility:0,luck:0}));
+  const teamDeposits=Array.from({length:config.teams},()=>[] as MiningDeposit[]);
   const runners:Runner[]=[];
   const depoAvailableAt=Array.from({length:config.teams},()=>0);
   const halfHours=Math.ceil(config.durationSeconds/1_800);
@@ -217,18 +221,36 @@ function runTrial(config:MiningPrototypeConfig,seed:number) {
     } else {
       const startsAt=Math.max(event.at,depoAvailableAt[event.runner.team]!);
       const endsAt=startsAt+config.depoSeconds; depoAvailableAt[event.runner.team]=endsAt;
-      const deposited=resourceKinds.reduce((sum,kind)=>{ const amount=event.runner.resources[kind]; teamResources[event.runner.team]![kind]+=amount; teamGrossResources[event.runner.team]![kind]+=amount; event.runner.resources[kind]=0; return sum+amount; },0);
-      if (deposited>0) {
+      if (endsAt>config.durationSeconds) continue;
+      const returned=structuredClone(event.runner.resources);
+      const returnedTotal=resourceKinds.reduce((sum,kind)=>sum+returned[kind],0);
+      for (const kind of resourceKinds) teamGrossResources[event.runner.team]![kind]+=returned[kind];
+      if (endsAt<=config.upgradeUntilSeconds) buyOneUpgrade(config,event.runner,teamUpgradeSpend[event.runner.team]!,teamUpgrades[event.runner.team]!);
+      const deposit=emptyResources();
+      const deposited=resourceKinds.reduce((sum,kind)=>{ const amount=event.runner.resources[kind]; deposit[kind]=amount; teamResources[event.runner.team]![kind]+=amount; event.runner.resources[kind]=0; return sum+amount; },0);
+      if (returnedTotal>0) {
         completedTrips+=1;
-        const bucket=Math.min(halfHours-1,Math.floor(endsAt/1_800)); depositsByHalfHour[event.runner.team]![bucket]!+=deposited;
+        if (deposited>0) {
+          teamDeposits[event.runner.team]!.push({atSeconds:endsAt,resources:deposit});
+          const bucket=Math.min(halfHours-1,Math.floor(endsAt/1_800)); depositsByHalfHour[event.runner.team]![bucket]!+=deposited;
+        }
       }
-      if (endsAt<=config.upgradeUntilSeconds) buyOneUpgrade(config,event.runner,teamResources[event.runner.team]!,teamUpgradeSpend[event.runner.team]!,teamUpgrades[event.runner.team]!);
       event.runner.trip+=1;
       const resource=chooseResource(event.runner); const arrival=endsAt+config.oneWayTravelSeconds;
       schedule({at:arrival,runner:event.runner,kind:"arrive-mine",mine:chooseMine(mines,resource,event.runner.id,arrival)});
     }
   }
-  return {teamResources,teamGrossResources,teamUpgradeSpend,teamUpgrades,runners,completedTrips,queueWaits,recoveryWaits,mines,depositsByHalfHour};
+  return {teamResources,teamGrossResources,teamUpgradeSpend,teamUpgrades,teamDeposits,runners,completedTrips,queueWaits,recoveryWaits,mines,depositsByHalfHour};
+}
+
+export function simulateMiningDepositSchedules(config:MiningPrototypeConfig,trials=config.trials):MiningDeposit[][] {
+  return Array.from({length:trials},(_,trial)=>{
+    const result=runTrial(config,0x5eed_0000+trial);
+    return result.teamDeposits[trial%config.teams]!.map(deposit=>({
+      atSeconds:deposit.atSeconds,
+      resources:structuredClone(deposit.resources),
+    }));
+  });
 }
 
 export function simulateMining(config:MiningPrototypeConfig):MiningPrototypeSummary {
