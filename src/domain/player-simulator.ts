@@ -14,7 +14,6 @@ export interface ResourceDeposit {
 export interface ReportLedStrategyOptions {
   evidencePatrols:number;
   patrolWaypoints:number;
-  maxEvidenceOutposts:number;
   firstScoutClues:number;
   additionalScoutClues:number;
   scoutsPerWave:number;
@@ -124,7 +123,6 @@ const decisionIntervalRealMinutes=.25;
 const defaultReportLedStrategy:ReportLedStrategyOptions={
   evidencePatrols:0,
   patrolWaypoints:1,
-  maxEvidenceOutposts:2,
   firstScoutClues:3,
   additionalScoutClues:1,
   scoutsPerWave:4,
@@ -588,8 +586,7 @@ async function runTrial(options:SimulationOptions,model:SimulationModel,policy:S
     if (engine.state.simMinute>=nextDecisionMinute) {
       if (policy==="report-led") {
         const common={engine,teamId:team.id,policy,candidates,coverageByType,covered,reserved,plans,random,baseDistances,intelligencePriority};
-        while (reportLedOutpostsBuilt<reportLedStrategy.maxEvidenceOutposts) {
-          if (!await dispatchAction({...common,type:"outpost"})) break;
+        if (await dispatchAction({...common,type:"outpost"})) {
           reportLedOutpostsBuilt+=1;
         }
         while (reportLedPatrolsSent<reportLedStrategy.evidencePatrols) {
@@ -674,7 +671,7 @@ export async function simulatePlayers(options:SimulationOptions):Promise<PlayerS
   if (options.startingResources&&resourceKinds.some(kind=>!Number.isSafeInteger(options.startingResources![kind])||options.startingResources![kind]<0)) throw new Error("Starting resources are invalid");
   const reportLedStrategy={...defaultReportLedStrategy,...options.reportLedStrategy};
   if (Object.values(reportLedStrategy).some(value=>!Number.isSafeInteger(value))||
-      reportLedStrategy.evidencePatrols<0||reportLedStrategy.maxEvidenceOutposts<0||
+      reportLedStrategy.evidencePatrols<0||
       reportLedStrategy.patrolWaypoints<1||reportLedStrategy.firstScoutClues<1||reportLedStrategy.additionalScoutClues<1||
       reportLedStrategy.scoutsPerWave<1||reportLedStrategy.maxScouts<1||reportLedStrategy.scoutsPerWave>reportLedStrategy.maxScouts) throw new Error("Report-led strategy options are invalid");
   const defaultPolicies:SimulationPolicy[]=["oracle","random","coverage","intelligence","report-led"];

@@ -60,6 +60,19 @@ const selectedOutpostProfile=(config:GameConfig)=>{
   config.scoutTravelCostPerKm=.03; config.patrolTravelCostPerKm=.04;
   config.scoutSiteCampSearchKm=35; config.outpostCampSearchKm=25;
 };
+const selectedOutpostCost=(hide:number,lumber:number)=>(config:GameConfig)=>{
+  selectedOutpostProfile(config);
+  config.economy.towerCost={hide,lumber};
+};
+const selectedOutpostSearch=(radius:number)=>(config:GameConfig)=>{
+  selectedOutpostProfile(config);
+  config.outpostCampSearchKm=radius;
+};
+const selectedDeployment=(base:number)=>(config:GameConfig)=>{
+  selectedOutpostProfile(config);
+  config.baseDeploymentKm=base;
+  config.outpostDeploymentKm=Math.ceil(base*3/4);
+};
 const withBandits=(count:number,configure:(config:GameConfig)=>void)=>(config:GameConfig)=>{config.banditCount=count;configure(config);};
 const efficient:Partial<ReportLedStrategyOptions>={evidencePatrols:2,patrolWaypoints:1,firstScoutClues:4,additionalScoutClues:2,scoutsPerWave:3,maxScouts:6};
 const lean:Partial<ReportLedStrategyOptions>={...efficient,evidencePatrols:1};
@@ -130,6 +143,15 @@ const hypotheses:Hypothesis[]=[
   {name:"36 deploy200 r45 travel03",starting:start(15,15),upgradePolicy:"balanced",configure:withBandits(36,deploy200Radius45LightTravel),strategy:towerWide},
   {name:"36 deploy200 r50 cheap",starting:start(15,15),upgradePolicy:"balanced",configure:withBandits(36,deploy200Radius50Cheap),strategy:towerWide},
   {name:"outpost-led 1 TPS",starting:start(15,15),upgradePolicy:"balanced",configure:selectedOutpostProfile,strategy:towerWide},
+  {name:"outpost-led cost 7/5",starting:start(15,15),upgradePolicy:"balanced",configure:selectedOutpostCost(7,5),strategy:towerWide},
+  {name:"outpost-led cost 6/4",starting:start(15,15),upgradePolicy:"balanced",configure:selectedOutpostCost(6,4),strategy:towerWide},
+  {name:"outpost-led cost 5/3",starting:start(15,15),upgradePolicy:"balanced",configure:selectedOutpostCost(5,3),strategy:towerWide},
+  {name:"outpost-led search 35",starting:start(15,15),upgradePolicy:"balanced",configure:selectedOutpostSearch(35),strategy:towerWide},
+  {name:"outpost-led search 45",starting:start(15,15),upgradePolicy:"balanced",configure:selectedOutpostSearch(45),strategy:towerWide},
+  {name:"outpost-led search 55",starting:start(15,15),upgradePolicy:"balanced",configure:selectedOutpostSearch(55),strategy:towerWide},
+  {name:"outpost-led deploy 80/60",starting:start(15,15),upgradePolicy:"balanced",configure:selectedDeployment(80),strategy:towerWide},
+  {name:"outpost-led deploy 90/68",starting:start(15,15),upgradePolicy:"balanced",configure:selectedDeployment(90),strategy:towerWide},
+  {name:"outpost-led deploy 100/75",starting:start(15,15),upgradePolicy:"balanced",configure:selectedDeployment(100),strategy:towerWide},
 ];
 const finalNames=new Set(["outpost-led 1 TPS"]);
 const selected=process.env.RECON_TUNING_FINAL==="1"?hypotheses.filter(hypothesis=>finalNames.has(hypothesis.name)):hypotheses;

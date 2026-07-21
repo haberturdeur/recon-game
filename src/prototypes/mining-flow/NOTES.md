@@ -243,9 +243,10 @@ Final timed validation:
   seed `candidate-1`, 200 × 200 km, grid 151, and 40 POIs. Supplying
   `RECON_TARGET_MAP` replaces it with the real frozen map.
 - Report clues now include the observed road segment. The reference policy
-  multiplies road-direction and fresh/weary likelihoods, uses at most two
-  posterior-directed observation outposts, waits for three clues, confirms four
-  regions, and requires one new clue for each later wave.
+  multiplies road-direction and fresh/weary likelihoods, builds as many
+  posterior-directed observation outposts as exact timed mining deposits can
+  afford at progressive prices, waits for three clues, confirms four regions,
+  and requires one new clue for each later wave.
 - The map configuration scales deployment to the farthest road distance. The
   selected economy uses 36 bandits, 45 km scout confirmation, prices 4/6,
   travel rates .03/.04, outposts 5 hide/3 lumber, and a physical 15/15
@@ -258,8 +259,8 @@ Final timed validation:
 Outpost-led 1 TPS revision:
 
 - Live validation now runs at 1 TPS. The map-scaled base deployment limit is
-  67 road km on the fallback target map;
-  an outpost extends reach by 51 road km (three quarters of the base radius,
+  100 road km on the fallback target map;
+  an outpost extends reach by 75 road km (three quarters of the base radius,
   rounded up). Scouts and patrol waypoints are
   rejected when their selected origin cannot deploy to them.
 - Scouts confirm within 35 km. The more expensive 8-hide/6-lumber outpost
@@ -268,8 +269,8 @@ Outpost-led 1 TPS revision:
   outposts by 1.40, rounded to whole resources. This produces opening curves of
   5/6/7/8/9/10 silver for scouts, 6/7/9/10/12 for patrols, and 8/6 then 11/8
   hide/lumber for outposts.
-- With the outpost radius reduced to three quarters of the 67 km base radius,
-  three 30-camp batches solved 22/30, 26/30, and 24/30, with p90 values 79.1,
-  73.5, and 75.3 minutes. The 72/90 aggregate does not meet the 90% solve target.
+- With the outpost radius set to three quarters of the 100 km base radius,
+  three 30-camp batches solved 28/30, 30/30, and 28/30, with p90 values 72.8,
+  74.5, and 71.2 minutes. The 86/90 aggregate meets the 90% solve target.
 - The earlier systematic-coverage result used the former 120 km outpost radius
   and is not directly comparable to this configuration.

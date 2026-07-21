@@ -24,7 +24,7 @@ export function configForMap(map: RoadMap, campNodeId: string, source: GameConfi
   const config = structuredClone(source);
   config.speedKmPerHour=defaultMovementSpeedsForMap(map);
   const farthestRoadKm=baseRoundTripKm(map)/2;
-  config.baseDeploymentKm=Math.max(source.baseDeploymentKm,Math.ceil(farthestRoadKm/3));
+  config.baseDeploymentKm=Math.max(source.baseDeploymentKm,Math.ceil(farthestRoadKm/2));
   config.outpostDeploymentKm=Math.ceil(config.baseDeploymentKm*3/4);
   const hasDestination=[...shortestDistances(map,campNodeId).values()].some(distance=>Number.isFinite(distance)&&distance>0);
   if (!hasDestination) throw new Error("Selected camp has no reachable bandit destinations");

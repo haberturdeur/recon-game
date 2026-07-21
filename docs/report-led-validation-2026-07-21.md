@@ -12,14 +12,15 @@ calibration:
 - scout/patrol travel rates of 0.03/0.04 provisions per kilometre;
 - progressive outpost prices of 8/6, 11/8, and 16/12 hide/lumber;
 - 35 km scout confirmation radius;
-- 67 km deployment from the base and 51 km deployment from an outpost;
+- 100 km deployment from the base and 75 km deployment from an outpost;
 - permanent outpost camp search within 25 km and bandit detection out to 55 km.
 
-The reference strategy builds no evidence patrol by default. It constructs at
-most two observation outposts, combines road direction with truthful fresh or
-weary clues, waits for three clues, and confirms up to four high-posterior
-regions. A later wave requires at least one new clue. Negative confirmations
-remove their covered candidates.
+The reference strategy builds no evidence patrol by default. It has no
+artificial outpost-count limit: exact timed mining deposits and progressive
+construction prices determine how many it can afford. It combines road
+direction with truthful fresh or weary clues, waits for three clues, and
+confirms up to four high-posterior regions. A later wave requires at least one
+new clue. Negative confirmations remove their covered candidates.
 
 ## Physical coupling
 
@@ -41,15 +42,14 @@ All runs lasted at most 90 real minutes at the live-game speed of 1 TPS.
 
 | Seed | Solved | Median | p90 | Missions | Clues |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| `final-a` | 22/30 | 35.0 min | 79.1 min | 3.9 | 43.7 |
-| `final-b` | 26/30 | 13.2 min | 73.5 min | 3.1 | 25.9 |
-| `final-c` | 24/30 | 12.9 min | 75.3 min | 3.3 | 31.1 |
+| `final-a` | 28/30 | 35.5 min | 72.8 min | 3.3 | 18.6 |
+| `final-b` | 30/30 | 15.9 min | 74.5 min | 2.8 | 12.8 |
+| `final-c` | 28/30 | 14.7 min | 71.2 min | 3.0 | 17.4 |
 
-Aggregate solve rate is 72/90. The solved games remain below the 90-minute tail
-limit and average within the intended two-to-six mission range, but the shorter
-outpost radius does not meet the 90% solve target with the current reference
-strategy. This is an explicit balance tradeoff of limiting outpost construction
-to three quarters of the base radius.
+Aggregate solve rate is 86/90. Every batch meets the 90% solve target, remains
+below the 90-minute tail limit, and averages within the intended two-to-six
+mission range. The half-map base radius compensates for the shorter outpost
+step without changing the progressive economy or reconnaissance radii.
 
 ## Exhaustive-search control and economy
 

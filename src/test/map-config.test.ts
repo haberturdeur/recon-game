@@ -49,13 +49,13 @@ test("map config accepts every size of connected map without fitting a bandit ra
   assert.equal("banditDestinationMaxKm" in config,false);
 });
 
-test("base covers one third of a large map and outposts cover three quarters of the base",()=>{
+test("base covers half of a large map and outposts cover three quarters of the base",()=>{
   const map:RoadMap={
     id:"long",name:"Long",defaultBaseNodeId:"a",gridCellKm:10,
     nodes:[{id:"a",x:0,y:0},{id:"b",x:100,y:0},{id:"c",x:200,y:0},{id:"d",x:300,y:0}],
     edges:[{a:"a",b:"b",distanceKm:100},{a:"b",b:"c",distanceKm:100},{a:"c",b:"d",distanceKm:100}],
   };
   const config=configForMap(map,"d",defaultConfig);
-  assert.equal(config.baseDeploymentKm,100);
-  assert.equal(config.outpostDeploymentKm,75);
+  assert.equal(config.baseDeploymentKm,150);
+  assert.equal(config.outpostDeploymentKm,113);
 });

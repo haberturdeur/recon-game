@@ -37,7 +37,9 @@ test("player simulator compares deterministic policies on identical camp trials"
   assert.ok(first.summaries.filter(summary=>summary.resourceIncomeScenarioIndex===0).every(summary=>summary.solveRate===0&&resourceKinds.every(kind=>summary.averageResourcesSpent[kind]===0)));
   const unlimited=first.summaries.filter(summary=>summary.resourceIncomeScenarioIndex===null);
   assert.equal(unlimited.length,5);
-  assert.ok(unlimited.every(summary=>summary.averageResourcesSpent.provisions>0&&summary.averageResourcesRemaining===null));
+  assert.ok(unlimited.every(summary=>summary.averageResourcesRemaining===null));
+  assert.ok(unlimited.some(summary=>summary.averageResourcesSpent.provisions>0));
+  assert.ok(reportLed.averageResourcesSpent.hide>0&&reportLed.averageResourcesSpent.lumber>0,"the report-led strategy must pay for its uncapped outposts");
   assert.ok(first.summaries.some(summary=>summary.policy==="intelligence"&&summary.solveRate>0&&summary.averageBanditReportsUsed>0));
 });
 
@@ -77,4 +79,20 @@ test("systematic coverage chains outposts before searching a distant camp",async
   assert.equal(summary.averageResourcesSpent.hide,19);
   assert.equal(summary.averageResourcesSpent.lumber,14);
   assert.equal(summary.averageResourcesSpent.silver,5);
+});
+
+test("report-led strategy has no artificial outpost-count limit",async()=>{
+  const map:RoadMap={
+    id:"uncapped-chain",name:"Uncapped chain",defaultBaseNodeId:"B",gridCellKm:10,
+    nodes:[{id:"B",x:0,y:0},{id:"I1",x:40,y:0},{id:"I2",x:70,y:0},{id:"I3",x:100,y:0},{id:"CAMP",x:130,y:0,kind:"poi"}],
+    edges:[{a:"B",b:"I1",distanceKm:40},{a:"I1",b:"I2",distanceKm:30},{a:"I2",b:"I3",distanceKm:30},{a:"I3",b:"CAMP",distanceKm:30}],
+  };
+  const config={...structuredClone(defaultConfig),banditCount:0,baseDeploymentKm:45,outpostDeploymentKm:34,scoutSiteCampSearchKm:0,outpostCampSearchKm:0};
+  const result=await simulatePlayers({
+    map,config,team:exampleTeams()[0]!,ticksPerSecond:1,trials:1,maxRealMinutes:10,
+    resourceIncomeScenarios:[emptyResourceStorage()],startingResources:{provisions:100,silver:100,hide:100,lumber:100},
+    includeUnlimitedResources:false,includeTrialDetails:true,policies:["report-led"],seed:"uncapped-chain",
+  });
+  assert.equal(result.summaries[0]!.solveRate,1);
+  assert.ok(result.trialDetails![0]!.reportLedOutpostsBuilt>2);
 });

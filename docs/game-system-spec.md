@@ -390,16 +390,17 @@ replace it with periodic runners without changing observation or detection
 logic.
 
 The validated report-led reference strategy models a competent team rather
-than automating player decisions. It builds at most two observation outposts,
+than automating player decisions. It builds observation outposts whenever its
+realistically timed mined resources can pay the progressive construction price,
 combines truthful road direction and fresh/weary clues multiplicatively, and
 waits for three clues before confirming the highest-posterior camp region. It
 may confirm four regions in the first wave; every later wave requires at least
 one genuinely new clue. Completed negative searches are excluded. Scouts and
 outposts may originate from any friendly station. Scouts and patrol waypoints
 must remain within that station's deployment limit. The central base reaches
-at least one third of the map's farthest routed distance (67 road km on the
+at least half of the map's farthest routed distance (100 road km on the
 validated target map), with a 45 km minimum. An outpost reaches three quarters
-of the central base's deployment limit, rounded up (51 road km on the validated
+of the central base's deployment limit, rounded up (75 road km on the validated
 target map).
 
 ## 10. Match lifecycle and results
@@ -565,7 +566,7 @@ hide/lumber; and a 35 km on-site scout confirmation radius. The printed map
 price card lists these curves. Outposts are
 the expensive reconnaissance anchor: they search 25 km for the camp, detect
 bandits as far as 55 km, and extend deployment reach to three quarters of the
-central base's build radius (51 road km on the validated target map).
+central base's build radius (75 road km on the validated target map).
 
 Depo boxes do not join the LAN. They connect by USB serial to an organizer PC
 and speak the line-oriented `RECON/1` protocol. The organizer opens

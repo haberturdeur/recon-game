@@ -44,8 +44,8 @@ event.
    travel rates are 0.03/0.04 provisions/km, and outposts start at 8/6 then
    11/8 hide/lumber. Confirm the curves appear in the printed price card and
    that the scout search radius is 35 km.
-   The base deployment radius is map-scaled and should show 67 road km on the
-   fallback target map; outposts deploy within 51 road km, three quarters of
+   The base deployment radius is map-scaled and should show 100 road km on the
+   fallback target map; outposts deploy within 75 road km, three quarters of
    the base radius rounded up.
 9. Connect and assign every DEPO. Before starting, physically preload each team
    chest with exactly 15 provisions and 15 silver, no hide, and no lumber.
