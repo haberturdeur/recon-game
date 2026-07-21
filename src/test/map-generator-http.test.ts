@@ -35,10 +35,10 @@ test("admin start locks the previewed map and speeds, then replay restores them"
     assert.match(adminAsset,/admin-shell/);
     assert.match(adminAsset,/Uložené hry/);
     assert.match(adminAsset,/\/api\/admin\/matches\/load/);
-    assert.match(adminAsset,/value="candidate-1"/);
-    assert.match(adminAsset,/"widthKm",\s*80,\s*1000,\s*20,\s*200/);
-    assert.match(adminAsset,/"poiCount",\s*0,\s*500,\s*1,\s*40/);
-    assert.match(adminAsset,/"gridSize",\s*31,\s*301,\s*2,\s*151/);
+    assert.match(adminAsset,/value="organic-demo"/);
+    assert.match(adminAsset,/"widthKm",\s*80,\s*1000,\s*20,\s*400/);
+    assert.match(adminAsset,/"poiCount",\s*0,\s*500,\s*1,\s*500/);
+    assert.match(adminAsset,/"gridSize",\s*31,\s*301,\s*2,\s*301/);
     assert.match(adminAsset,/id="bandit-count"[^>]*value="36"/);
     assert.match(adminAsset,/id="simulation-duration"[^>]*value="90"/);
     assert.match(adminAsset,/Vygenerovat mapu/);

@@ -72,18 +72,18 @@ app.innerHTML = `<div class="admin-shell">
 <aside id="admin-setup-sidebar" class="admin-sidebar admin-setup-sidebar" aria-label="Nastavení mapy a simulace">
 <details class="admin-panel" id="map-workshop" open><summary>Generátor mapy</summary><div class="admin-panel-content">
   <p class="muted">Posuvníky připraví parametry; mapu změní až tlačítko „Vygenerovat mapu“. Poslední úspěšná mapa se uloží a spuštění hry ji uzamkne.</p>
-  <div class="seed-row"><label>Semínko mapy<input id="generator-seed" value="candidate-1" maxlength="80"></label><button class="secondary" id="new-seed">Jiná varianta</button></div>
+  <div class="seed-row"><label>Semínko mapy<input id="generator-seed" value="organic-demo" maxlength="80"></label><button class="secondary" id="new-seed">Jiná varianta</button></div>
   <div class="map-generator-grid">
-    ${range("Šířka krajiny","widthKm",80,1000,20,200," km")}
-    ${range("Výška krajiny","heightKm",80,1000,20,200," km")}
-    ${range("Počet významných míst","poiCount",0,500,1,40)}
+    ${range("Šířka krajiny","widthKm",80,1000,20,400," km")}
+    ${range("Výška krajiny","heightKm",80,1000,20,400," km")}
+    ${range("Počet významných míst","poiCount",0,500,1,500)}
     ${range("Hustota u středu","centerDensityBias",0,6,.1,2.2)}
     ${range("Množství okruhů","loopRatio",0,.75,.01,.32)}
     ${range("Třetí cesta u dvoucestných míst","thirdConnectionRatio",0,1,.05,.35," %",100)}
     <label>Počet banditů<span class="range-control"><input id="bandit-count" type="range" min="0" max="500" step="1" value="36"><output id="bandit-count-output">36</output></span></label>
   </div>
   <details><summary>Terén a podoba cest</summary><div class="map-generator-grid">
-    ${range("Jemnost tras","gridSize",31,301,2,151)}
+    ${range("Jemnost tras","gridSize",31,301,2,301)}
     ${range("Jezera","lakeCount",0,8,1,3)}
     ${range("Hory","mountainCount",0,12,1,5)}
     ${range("Lesy","forestCount",0,24,1,11)}
