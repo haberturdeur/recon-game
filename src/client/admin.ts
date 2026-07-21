@@ -49,14 +49,14 @@ app.innerHTML = `<div class="admin-shell">
     <label>Průzkumník<input data-economy="scout-currency" type="number" min="0" step="1"></label>
     <label>Patrola<input data-economy="patrol-currency" type="number" min="0" step="1"></label>
   </div>
-  <h3>Cena hlásky</h3><div class="speed-control-grid">
+  <h3>Cena strážní věže</h3><div class="speed-control-grid">
     <label>Kůže<input data-economy="tower-hide" type="number" min="0" step="1"></label>
     <label>Řezivo<input data-economy="tower-lumber" type="number" min="0" step="1"></label>
   </div>
   <h3>Násobení dalších nákupů</h3><div class="speed-control-grid">
     <label>Průzkumník<input data-economy="scout-multiplier" type="number" min="1" max="10" step="0.05"></label>
     <label>Patrola<input data-economy="patrol-multiplier" type="number" min="1" max="10" step="0.05"></label>
-    <label>Hláska<input data-economy="tower-multiplier" type="number" min="1" max="10" step="0.05"></label>
+    <label>Strážní věž<input data-economy="tower-multiplier" type="number" min="1" max="10" step="0.05"></label>
   </div>
   <h3>Zásoby na kilometr</h3><div class="speed-control-grid">
     <label>Průzkumník<input data-economy="scout-travel" type="number" min="0" max="1000" step="0.01"></label>
@@ -155,7 +155,7 @@ function printPriceMarkup(state:AdminLiveState):string {
   const towerCurve=Array.from({length:3},(_,index)=>{const cost=progressiveResourceCost(economy.towerCost,economy.priceMultipliers.tower,index);return `${cost.hide??0}/${cost.lumber??0}`;}).join(" → ");
   const maximumRange=(type:SourceType)=>Math.max(0,...state.config.defaultDetectionCurves[type].map(point=>point.distanceKm));
   const ranges=[
-    {type:"outpost" as const,label:"Hláska",color:"#596b35"},
+    {type:"outpost" as const,label:"Strážní věž",color:"#596b35"},
     {type:"base" as const,label:"Základna",color:"#2563eb"},
     {type:"scout" as const,label:"Průzkumník",color:"#d18c18"},
     {type:"patrol" as const,label:"Patrola",color:"#8c2f26"},
@@ -168,7 +168,7 @@ function printPriceMarkup(state:AdminLiveState):string {
   return `<section class="print-reference-section"><strong>Ceník</strong>`+
     `<span>Průzkumníci: ${unitCurve("scout")}… stříbra (×${multiplier(economy.priceMultipliers.scout)}) + ${amount(state.config.scoutTravelCostPerKm,"zásob/km")}</span>`+
     `<span>Patroly: ${unitCurve("patrol")}… stříbra (×${multiplier(economy.priceMultipliers.patrol)}) + ${amount(state.config.patrolTravelCostPerKm,"zásob/km")}</span>`+
-    `<span>Hlásky (kůže/řezivo): ${towerCurve}… (×${multiplier(economy.priceMultipliers.tower)})</span>`+
+    `<span>Strážní věže (kůže/řezivo): ${towerCurve}… (×${multiplier(economy.priceMultipliers.tower)})</span>`+
     `<span>Návnada: zdarma · pořadí nákupů se počítá zvlášť pro každý tým</span></section>`+
     `<section class="print-reference-section"><strong>Dosah pozorování</strong>${rangeGraphic}</section>`;
 }
@@ -363,7 +363,7 @@ function renderSimulationResults(payload:SimulationPayload) {
     random:"Nezná tábor a z cenově dostupných legálních, dosud nepokrytých cílů vybírá náhodně. Negativní hlášení respektuje a stejné místo zbytečně neopakuje.",
     coverage:"Nezná tábor. Z cenově dostupných akcí volí nejlepší poměr nově garantovaně prohledaných míst k očekávané době mise.",
     intelligence:"Nezná tábor. Respektuje negativní výsledky průzkumu a z doručených hlášení o banditech odhaduje pravděpodobný směr a vzdálenost jejich ležení. Používá pouze přibližný čtverec mapy a směr uvedený v hlášení.",
-    "report-led":"Nejprve staví nejvýše dvě pozorovací hlásky. Údaje o cestě, směru a únavě banditů kombinuje do pořadí možných táborů. Po třech stopách potvrzuje nejpravděpodobnější oblast a další vlnu vyšle až po nové stopě.",
+    "report-led":"Nejprve staví nejvýše dvě pozorovací strážní věže. Údaje o cestě, směru a únavě banditů kombinuje do pořadí možných táborů. Po třech stopách potvrzuje nejpravděpodobnější oblast a další vlnu vyšle až po nové stopě.",
   };
   const resourceLabels:Record<keyof ResourceStorage,string>={provisions:"zásoby",silver:"stříbro",hide:"kůže",lumber:"řezivo"};
   const formatResources=(resources:ResourceStorage|null,suffix="")=>resources===null?"∞":resourceKinds.map(kind=>`${resourceLabels[kind]} ${resources[kind].toFixed(1)}${suffix}`).join(" · ");

@@ -79,6 +79,8 @@ test("LAN HTTP surface separates admin and team projections and accepts orders",
     const adminAsset=await (await fetch(`${base}/assets/admin.js`)).text();
     assert.match(adminAsset,/Ceník/);
     assert.match(adminAsset,/Návnada: zdarma/);
+    assert.match(adminAsset,/Strážní věž/);
+    assert.doesNotMatch(adminAsset,/Hláska|hláska/);
     const adminPage=await (await fetch(`${base}/admin`)).text();
     assert.match(adminPage,/\.print-price-card/);
     assert.match(adminPage,/\.print-detection-legend \{ display:none; \}/,"the detection reference must not overlay the printed map");
