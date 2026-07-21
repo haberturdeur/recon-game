@@ -85,6 +85,7 @@ test("LAN HTTP surface separates admin and team projections and accepts orders",
     assert.match(adminPage,/\.admin-map \{ position:absolute; inset:0 0 30mm 0;/,"single-page printing must reserve a footer below the map");
     assert.match(adminPage,/\.print-map-sheet svg\.map \{[^}]*height:245mm;/,"tiled printing must reserve a footer below the map");
     assert.match(adminPage,/\.print-price-card span \{[^}]*white-space:normal;/,"print reference text must wrap inside its footer");
+    assert.match(adminPage,/\.print-range-graphic \{[^}]*height:15mm;/,"the proportional range graphic must stay inside the print footer");
     const initialStorage=await fetch(`${base}/api/world/storage`);
     assert.equal(initialStorage.status,200);
     assert.equal((await fetch(`${base}/depo-mux`)).status,200);

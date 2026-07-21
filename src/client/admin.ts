@@ -154,15 +154,23 @@ function printPriceMarkup(state:AdminLiveState):string {
   const unitCurve=(type:"scout"|"patrol")=>Array.from({length:6},(_,index)=>progressiveResourceCost(economy.unitCosts[type],economy.priceMultipliers[type],index).currency??0).join(" → ");
   const towerCurve=Array.from({length:3},(_,index)=>{const cost=progressiveResourceCost(economy.towerCost,economy.priceMultipliers.tower,index);return `${cost.hide??0}/${cost.lumber??0}`;}).join(" → ");
   const maximumRange=(type:SourceType)=>Math.max(0,...state.config.defaultDetectionCurves[type].map(point=>point.distanceKm));
+  const ranges=[
+    {type:"outpost" as const,label:"Hláska",color:"#596b35"},
+    {type:"base" as const,label:"Základna",color:"#2563eb"},
+    {type:"scout" as const,label:"Průzkumník",color:"#d18c18"},
+    {type:"patrol" as const,label:"Patrola",color:"#8c2f26"},
+  ].map(item=>({...item,distance:maximumRange(item.type)}));
+  const rangeScale=Math.max(1,...ranges.map(item=>item.distance));
+  const rangeGraphic=`<svg class="print-range-graphic" viewBox="0 0 170 58" role="img" aria-label="Poměr dosahů pozorování"><title>Poměr dosahů pozorování v kilometrech</title>`+
+    ranges.map(item=>`<circle cx="48" cy="57" r="${(item.distance/rangeScale*45).toFixed(2)}" fill="none" stroke="${item.color}" stroke-width="1.8"/>`).join("")+
+    ranges.map((item,index)=>`<g transform="translate(100 ${12+index*13})"><line x1="0" y1="-3" x2="12" y2="-3" stroke="${item.color}" stroke-width="2"/><text x="17" y="0">${item.label} ${item.distance} km</text></g>`).join("")+
+    `</svg>`;
   return `<section class="print-reference-section"><strong>Ceník</strong>`+
     `<span>Průzkumníci: ${unitCurve("scout")}… stříbra (×${multiplier(economy.priceMultipliers.scout)}) + ${amount(state.config.scoutTravelCostPerKm,"zásob/km")}</span>`+
     `<span>Patroly: ${unitCurve("patrol")}… stříbra (×${multiplier(economy.priceMultipliers.patrol)}) + ${amount(state.config.patrolTravelCostPerKm,"zásob/km")}</span>`+
     `<span>Hlásky (kůže/řezivo): ${towerCurve}… (×${multiplier(economy.priceMultipliers.tower)})</span>`+
     `<span>Návnada: zdarma · pořadí nákupů se počítá zvlášť pro každý tým</span></section>`+
-    `<section class="print-reference-section"><strong>Dosah pozorování</strong>`+
-    `<span>Základna ${maximumRange("base")} km · hláska ${maximumRange("outpost")} km</span>`+
-    `<span>Průzkumník ${maximumRange("scout")} km · patrola ${maximumRange("patrol")} km</span>`+
-    `<span>Uvedený dosah je v měřítku mapy; pravděpodobnost klesá se vzdáleností.</span></section>`;
+    `<section class="print-reference-section"><strong>Dosah pozorování</strong>${rangeGraphic}</section>`;
 }
 
 function printActiveMap(mode:"single"|"tiled"="single"):void {

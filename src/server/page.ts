@@ -178,13 +178,16 @@ code { background:#e8dfca; padding:.1rem .3rem; border-radius:3px; }
   .print-reference-section { display:flex; min-width:0; flex-direction:column; gap:.4mm; }
   .print-price-card strong { display:block; margin:0 0 .3mm; font-size:8.5pt; }
   .print-price-card span { display:block; min-width:0; white-space:normal; overflow-wrap:anywhere; }
+  .print-range-graphic { display:block; width:100%; height:15mm; overflow:hidden; }
+  .print-range-graphic text { fill:#29251d; font:7px system-ui,sans-serif; }
   body[data-print-mode="tiled"] .admin-shell { display:none !important; }
   body[data-print-mode="tiled"] .print-map-atlas { display:block; }
   .print-map-sheet { page:map-tile; position:relative; width:200mm; height:287mm; overflow:hidden; break-after:page; background:white; }
   .print-map-sheet:last-child { break-after:auto; }
   .print-map-sheet svg.map { display:block; width:100%; height:245mm; min-height:0; border:0; border-radius:0; background:white; }
   .print-map-sheet .admin-attribution { max-width:60%; }
-  .print-map-sheet .print-price-card { grid-template-columns:1fr; gap:1.5mm; height:34mm; font-size:6.8pt; }
+  .print-map-sheet .print-price-card { grid-template-columns:minmax(0,1.55fr) minmax(0,1fr); gap:2mm; height:34mm; font-size:6.8pt; }
+  .print-map-sheet .print-range-graphic { height:24mm; }
 }
 `;
 
