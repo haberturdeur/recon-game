@@ -19,6 +19,7 @@ test("admin start locks the previewed map and speeds, then replay restores them"
   await new Promise<void>(resolve=>server.listen(0,"127.0.0.1",resolve));
   const base=`http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   let selectedMapId="";
+  let startedMatchId="";
   try {
     const adminAsset=await (await fetch(`${base}/assets/admin.js`)).text();
     assert.match(adminAsset,/Generátor mapy/);
@@ -32,6 +33,8 @@ test("admin start locks the previewed map and speeds, then replay restores them"
     assert.match(adminAsset,/neomezenými zdroji/);
     assert.match(adminAsset,/simulation-matrix/);
     assert.match(adminAsset,/admin-shell/);
+    assert.match(adminAsset,/Uložené hry/);
+    assert.match(adminAsset,/\/api\/admin\/matches\/load/);
     assert.match(adminAsset,/Vygenerovat mapu/);
     assert.doesNotMatch(adminAsset,/Použít tuto mapu/);
     const emptyStoredPreview=await (await fetch(`${base}/api/admin/map/preview`)).json() as {preview?:unknown};
@@ -73,6 +76,7 @@ test("admin start locks the previewed map and speeds, then replay restores them"
 
     const startResponse=await fetch(`${base}/api/admin/action`,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({mapPreviewId:selectedMapId,...speeds,action:"start",requestId:"start-generated"})});
     assert.equal(startResponse.status,200);
+    startedMatchId=((await startResponse.json()) as {matchId:string}).matchId;
     const state=await (await fetch(`${base}/api/admin/state`)).json() as {mapId:string;state:{phase:string;config:{speedKmPerHour:typeof speeds};stations:Array<{kind:string;nodeId:string}>}};
     const appliedMap=await (await fetch(`${base}/api/map/${encodeURIComponent(state.mapId)}`)).json() as {id:string;defaultBaseNodeId:string};
     assert.equal(state.state.phase,"running");
@@ -92,10 +96,14 @@ test("admin start locks the previewed map and speeds, then replay restores them"
     await runtime.close();
   }
 
-  const recovered=await MatchRuntime.load(directory,"generator");
+  const recovered=await MatchRuntime.load(directory,startedMatchId);
   assert.equal(recovered.engine.state.map.id,selectedMapId);
   assert.deepEqual(recovered.engine.state.config.speedKmPerHour,{scout:24,patrol:18,bandit:20});
   assert.equal(recovered.engine.state.phase,"paused");
   assert.equal((await recovered.store.readMapPreview())?.map.id,selectedMapId);
   await recovered.close();
+  const originalDraft=await MatchRuntime.load(directory,"generator");
+  assert.equal(originalDraft.engine.state.phase,"draft");
+  assert.equal((await originalDraft.store.readMapPreview())?.map.id,selectedMapId);
+  await originalDraft.close();
 });

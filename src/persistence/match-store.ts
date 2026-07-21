@@ -1,4 +1,4 @@
-import { access, mkdir, open, readFile, rename, writeFile } from "node:fs/promises";
+import { access, mkdir, open, readFile, readdir, rename, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import { brotliCompress, brotliDecompress, constants } from "node:zlib";
@@ -6,7 +6,7 @@ import { promisify } from "node:util";
 import { applyEvent } from "../domain/events.js";
 import { compactBanditJourney, expandBanditJourney, type CompactBanditJourney } from "../domain/bandit-journey.js";
 import type { OrganicMapOptions } from "../domain/organic-map.js";
-import type { BanditJourney, DomainEvent, MatchState, RoadMap } from "../domain/types.js";
+import type { BanditJourney, DomainEvent, MatchPhase, MatchState, RoadMap } from "../domain/types.js";
 
 interface SnapshotFileV1 {
   schemaVersion: 1;
@@ -35,6 +35,13 @@ export interface StoredMapPreview {
   stats:{pois:number;nodes:number;roads:number;playable:boolean};
 }
 
+export interface StoredMatchSummary {
+  id:string;
+  phase:MatchPhase;
+  simMinute:number;
+  updatedAt:string;
+}
+
 export class MatchStore {
   readonly directory: string;
   readonly eventPath: string;
@@ -44,11 +51,31 @@ export class MatchStore {
   private legacyEventEncodingFound=false;
 
   constructor(rootDirectory: string, readonly matchId: string) {
+    if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/.test(matchId)) throw new Error("Invalid match ID");
     this.directory = path.join(rootDirectory, matchId);
     this.eventPath = path.join(this.directory, "events.jsonl");
     this.snapshotPath = path.join(this.directory, "snapshot.json");
     this.mapPreviewPath = path.join(this.directory, "map-preview.json");
     this.mapDirectory=path.join(this.directory,"maps");
+  }
+
+  static async list(rootDirectory:string):Promise<StoredMatchSummary[]> {
+    let entries;
+    try { entries=await readdir(rootDirectory,{withFileTypes:true}); }
+    catch (error) { if ((error as NodeJS.ErrnoException).code==="ENOENT") return []; throw error; }
+    const summaries=await Promise.all(entries.filter(entry=>entry.isDirectory()).map(async entry=>{
+      try { return await new MatchStore(rootDirectory,entry.name).summary(); }
+      catch { return undefined; }
+    }));
+    return summaries.filter((summary):summary is StoredMatchSummary=>summary!==undefined)
+      .sort((left,right)=>right.updatedAt.localeCompare(left.updatedAt)||left.id.localeCompare(right.id));
+  }
+
+  async summary():Promise<StoredMatchSummary> {
+    const snapshot=JSON.parse(await readFile(this.snapshotPath,"utf8")) as SnapshotFile;
+    if (!snapshot.state||typeof snapshot.state.id!=="string"||typeof snapshot.state.simMinute!=="number") throw new Error("Invalid match snapshot");
+    const metadata=await stat(this.snapshotPath);
+    return {id:snapshot.state.id,phase:snapshot.state.phase,simMinute:snapshot.state.simMinute,updatedAt:metadata.mtime.toISOString()};
   }
 
   async append(event: DomainEvent): Promise<void> {

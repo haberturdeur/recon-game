@@ -1,5 +1,5 @@
 import { MatchEngine, type CreateMatchInput } from "../domain/engine.js";
-import { MatchStore } from "../persistence/match-store.js";
+import { MatchStore, type StoredMapPreview, type StoredMatchSummary } from "../persistence/match-store.js";
 
 export class MatchRuntime {
   private timer: NodeJS.Timeout | undefined;
@@ -8,13 +8,14 @@ export class MatchRuntime {
   private closing: Promise<void> | undefined;
   private ticksPerSecond = 1;
   private readonly listeners=new Set<()=>void>();
+  private readonly transitionKeys=new Set<string>();
 
-  private constructor(readonly engine: MatchEngine, readonly store: MatchStore) {}
+  private constructor(private readonly dataDirectory:string, public engine: MatchEngine, public store: MatchStore) {}
 
   static async create(dataDirectory: string, input: CreateMatchInput): Promise<MatchRuntime> {
     const store = new MatchStore(dataDirectory, input.id);
     const engine = await MatchEngine.create(input, (event) => store.append(event));
-    const runtime = new MatchRuntime(engine, store);
+    const runtime = new MatchRuntime(dataDirectory,engine, store);
     await runtime.snapshot();
     return runtime;
   }
@@ -23,7 +24,7 @@ export class MatchRuntime {
     const store = new MatchStore(dataDirectory, matchId);
     const loaded = await store.load();
     const engine = MatchEngine.recover(loaded.state, (event) => store.append(event), loaded.lastSequence);
-    const runtime = new MatchRuntime(engine, store);
+    const runtime = new MatchRuntime(dataDirectory,engine, store);
     runtime.lastSnapshotSequence = loaded.lastSequence;
     if (engine.state.phase === "running") await engine.pause();
     await runtime.snapshot();
@@ -51,6 +52,39 @@ export class MatchRuntime {
     this.ticksPerSecond = value;
     if (wasRunning) this.startClock();
     this.notify();
+  }
+
+  async listMatches():Promise<StoredMatchSummary[]> {
+    const matches=await MatchStore.list(this.dataDirectory);
+    const active=matches.find(match=>match.id===this.engine.state.id);
+    const current:StoredMatchSummary={
+      id:this.engine.state.id,phase:this.engine.state.phase,simMinute:this.engine.state.simMinute,
+      updatedAt:active?.updatedAt??new Date().toISOString(),
+    };
+    return [current,...matches.filter(match=>match.id!==current.id)];
+  }
+  hasTransitionRequest(requestId:string):boolean {
+    return this.transitionKeys.has(requestId)||this.engine.state.processedIdempotencyKeys.includes(requestId);
+  }
+
+  async switchTo(matchId:string,requestId:string):Promise<void> {
+    if (this.transitionKeys.has(requestId)||this.engine.state.id===matchId) return;
+    this.transitionKeys.add(requestId);
+    try {
+      const replacement=await MatchRuntime.load(this.dataDirectory,matchId);
+      await this.replace(replacement);
+    } catch (error) { this.transitionKeys.delete(requestId); throw error; }
+  }
+
+  async createAndSwitch(input:CreateMatchInput,requestId:string,start:boolean,preview?:StoredMapPreview):Promise<void> {
+    if (this.transitionKeys.has(requestId)||this.engine.state.processedIdempotencyKeys.includes(requestId)) return;
+    this.transitionKeys.add(requestId);
+    try {
+      const replacement=await MatchRuntime.create(this.dataDirectory,{...input,idempotencyKey:requestId});
+      if (preview) await replacement.store.writeMapPreview(preview);
+      if (start) await replacement.execute(engine=>engine.start());
+      await this.replace(replacement);
+    } catch (error) { this.transitionKeys.delete(requestId); throw error; }
   }
 
   subscribe(listener:()=>void):()=>void {
@@ -90,7 +124,24 @@ export class MatchRuntime {
     return next;
   }
 
-  private notify():void { for (const listener of this.listeners) listener(); }
+  private async replace(replacement:MatchRuntime):Promise<void> {
+    const restartClock=this.timer!==undefined;
+    this.stopClock();
+    await this.enqueue(async()=>{
+      if (this.engine.state.phase==="running") await this.engine.pause();
+      await this.snapshot();
+      this.engine=replacement.engine;
+      this.store=replacement.store;
+      this.lastSnapshotSequence=replacement.lastSnapshotSequence;
+    });
+    if (restartClock) this.startClock();
+  }
+
+  private notify():void {
+    for (const listener of this.listeners) {
+      try { listener(); } catch { /* One stale client must not block a match switch. */ }
+    }
+  }
 
   private async snapshotIfNeeded(): Promise<void> {
     if (this.engine.lastSequence - this.lastSnapshotSequence >= 25) await this.snapshot();

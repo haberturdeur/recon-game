@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { brotliCompressSync,constants,gzipSync } from "node:zlib";
 import { readFile } from "node:fs/promises";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
@@ -87,12 +87,13 @@ function adminTickPayload(runtime:MatchRuntime) {
 function eventStream(request:IncomingMessage,response:ServerResponse,runtime:MatchRuntime,full:()=>unknown,tick:()=>unknown):void {
   response.writeHead(200,{"content-type":"text/event-stream; charset=utf-8","cache-control":"no-cache, no-transform","connection":"keep-alive"});
   response.flushHeaders();
-  let lastSequence=-1;
+  let lastVersion="";
   const writer=new LatestOnlyWriter(message=>response.write(message));
   const publish=()=>{
     writer.publish(()=>{
-      if (runtime.engine.lastSequence!==lastSequence) {
-        lastSequence=runtime.engine.lastSequence;
+      const version=`${runtime.engine.state.id}:${runtime.engine.lastSequence}`;
+      if (version!==lastVersion) {
+        lastVersion=version;
         return `event: state\ndata: ${JSON.stringify(full())}\n\n`;
       }
       return `event: tick\ndata: ${JSON.stringify(tick())}\n\n`;
@@ -180,6 +181,11 @@ function generatedMap(data:Record<string,unknown>) {
   return {settings:options,map,campNodeId,stats:{pois:map.nodes.filter(node=>node.kind==="poi").length,nodes:map.nodes.length,roads:map.edges.length,playable}};
 }
 
+function newMatchId(prefix:"game"|"draft"):string {
+  const timestamp=new Date().toISOString().replace(/[-:]/g,"").replace(/\.\d{3}Z$/,"").replace("T","-");
+  return `${prefix}-${timestamp}-${randomUUID().slice(0,8)}`;
+}
+
 function czechError(error: unknown): string {
   const message = (error as Error).message;
   const translations: Record<string,string> = {
@@ -246,6 +252,14 @@ export function createReconServer(runtime: MatchRuntime, options: { newGameTeams
       }
       if (url.pathname === "/api/admin/state" && request.method === "GET") {
         json(response,200,adminPayload(runtime)); return;
+      }
+      if (url.pathname==="/api/admin/matches"&&request.method==="GET") {
+        json(response,200,{activeMatchId:runtime.engine.state.id,matches:await runtime.listMatches()}); return;
+      }
+      if (url.pathname==="/api/admin/matches/load"&&request.method==="POST") {
+        const data=await body(request);
+        await runtime.switchTo(requiredString(data,"matchId"),requiredString(data,"requestId"));
+        json(response,200,{ok:true,matchId:runtime.engine.state.id}); return;
       }
       if (url.pathname === "/api/admin/map/preview" && request.method === "GET") {
         if (runtime.engine.state.phase!=="draft") throw new Error("Expected match phase draft");
@@ -371,41 +385,53 @@ export function createReconServer(runtime: MatchRuntime, options: { newGameTeams
           runtime.setTicksPerSecond(Number(data.ticksPerSecond));
           json(response, 200, { ok:true }); return;
         }
+        if ((action==="start"||action==="newGame")&&runtime.hasTransitionRequest(requestId)) {
+          json(response,200,{ok:true,matchId:runtime.engine.state.id}); return;
+        }
         const storedPreview=action==="start"&&"mapPreviewId" in data?await runtime.store.readMapPreview():undefined;
         if ("mapPreviewId" in data&&(!storedPreview||storedPreview.map.id!==requiredString(data,"mapPreviewId"))) throw new Error("Stored map preview not found");
+        if (action==="start") {
+          const state=runtime.engine.state;
+          if (state.phase!=="draft") throw new Error("Expected match phase draft");
+          const banditCount="banditCount" in data?requiredNumber(data,"banditCount",0,500,true):undefined;
+          let map=state.map; let campNodeId=state.campNodeId; let config=structuredClone(state.config);
+          if (storedPreview) {
+            map=storedPreview.map;
+            campNodeId=map.defaultCampNodeId!;
+            if (!campNodeId) throw new Error("Playable map requires at least two POIs");
+            config=configForMap(map,campNodeId,config);
+            config.speedKmPerHour={
+              scout:requiredNumber(data,"scout",1,5_000),patrol:requiredNumber(data,"patrol",1,5_000),bandit:requiredNumber(data,"bandit",1,5_000),
+            };
+          } else if ("seed" in data) {
+            const generated=generatedMap(data);
+            if (!generated.campNodeId) throw new Error("Playable map requires at least two POIs");
+            map=generated.map; campNodeId=generated.campNodeId; config=configForMap(map,campNodeId,config);
+            config.speedKmPerHour={
+              scout:requiredNumber(data,"scout",1,5_000),patrol:requiredNumber(data,"patrol",1,5_000),bandit:requiredNumber(data,"bandit",1,5_000),
+            };
+          }
+          if (banditCount!==undefined) config.banditCount=banditCount;
+          await runtime.createAndSwitch({
+            id:newMatchId("game"),seed:randomUUID(),map,config,teams:state.teams,campNodeId,
+            resourceChestByTeam:state.resourceChestByTeam,
+          },requestId,true,storedPreview);
+          json(response,200,{ok:true,matchId:runtime.engine.state.id}); return;
+        }
+        if (action==="newGame") {
+          const state=runtime.engine.state;
+          const preview=await runtime.store.readMapPreview();
+          await runtime.createAndSwitch({
+            id:newMatchId("draft"),seed:randomUUID(),map:state.map,config:state.config,
+            teams:options.newGameTeams??state.teams,campNodeId:state.campNodeId,
+          },requestId,false,preview);
+          json(response,200,{ok:true,matchId:runtime.engine.state.id}); return;
+        }
         await runtime.execute(async (engine) => {
           await engine.idempotent(requestId, async () => {
-            if (action === "start") {
-              const banditCount="banditCount" in data?requiredNumber(data,"banditCount",0,500,true):undefined;
-              if (storedPreview) {
-                const campNodeId=storedPreview.map.defaultCampNodeId;
-                if (!campNodeId) throw new Error("Playable map requires at least two POIs");
-                const config=configForMap(storedPreview.map,campNodeId,engine.state.config);
-                config.speedKmPerHour={
-                  scout:requiredNumber(data,"scout",1,5_000),patrol:requiredNumber(data,"patrol",1,5_000),
-                  bandit:requiredNumber(data,"bandit",1,5_000),
-                };
-                if (banditCount!==undefined) config.banditCount=banditCount;
-                await engine.configureMap(storedPreview.map,config,campNodeId);
-              } else if ("seed" in data) {
-                const generated=generatedMap(data);
-                if (!generated.campNodeId) throw new Error("Playable map requires at least two POIs");
-                const config=configForMap(generated.map,generated.campNodeId,engine.state.config);
-                config.speedKmPerHour={
-                  scout:requiredNumber(data,"scout",1,5_000),patrol:requiredNumber(data,"patrol",1,5_000),
-                  bandit:requiredNumber(data,"bandit",1,5_000),
-                };
-                if (banditCount!==undefined) config.banditCount=banditCount;
-                await engine.configureMap(generated.map,config,generated.campNodeId);
-              } else if (banditCount!==undefined) {
-                const config=structuredClone(engine.state.config); config.banditCount=banditCount;
-                await engine.configureMap(engine.state.map,config,engine.state.campNodeId);
-              }
-              await engine.start();
-            } else if (action === "pause") await engine.pause();
+            if (action === "pause") await engine.pause();
             else if (action === "resume") await engine.resume(); else if (action === "end") await engine.end();
             else if (action === "reveal") await engine.reveal();
-            else if (action === "newGame") await engine.resetForNewGame(options.newGameTeams);
             else if (action === "banditAdd") await engine.addBanditToRecovery();
             else if (action === "banditDispatch") await engine.dispatchRecoveringBanditNow(requiredString(data,"banditId"));
             else if (action === "banditRemove") await engine.removeRecoveringBandit(requiredString(data,"banditId"));

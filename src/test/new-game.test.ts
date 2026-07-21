@@ -4,13 +4,11 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { applyEvent } from "../domain/events.js";
 import { defaultConfig, exampleTeams, syntheticMap } from "../domain/synthetic-map.js";
 import { createReconServer } from "../server/http-server.js";
 import { MatchRuntime } from "../server/runtime.js";
-import type { MatchState } from "../domain/types.js";
 
-test("admin can start a fresh draft after ending a game without erasing its event history",async()=>{
+test("admin start and new preparation create separate selectable match records",async()=>{
   const directory=await mkdtemp(path.join(tmpdir(),"recon-new-game-"));
   const runtime=await MatchRuntime.create(directory,{
     id:"new-game",seed:"original-seed",map:syntheticMap,
@@ -21,13 +19,30 @@ test("admin can start a fresh draft after ending a game without erasing its even
   const base=`http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   const action=(body:Record<string,unknown>)=>fetch(`${base}/api/admin/action`,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(body)});
   try {
-    assert.equal((await action({action:"start",banditCount:3,requestId:"start"})).status,200);
+    const startResponse=await action({action:"start",banditCount:3,requestId:"start"});
+    assert.equal(startResponse.status,200);
+    const startedId=((await startResponse.json()) as {matchId:string}).matchId;
+    assert.match(startedId,/^game-/);
+    assert.notEqual(startedId,"new-game");
     assert.equal(runtime.engine.state.config.banditCount,3);
     assert.equal(runtime.engine.state.bandits.length,3*2);
+    const loadOriginal=await fetch(`${base}/api/admin/matches/load`,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({matchId:"new-game",requestId:"load-original"})});
+    assert.equal(loadOriginal.status,200);
+    assert.equal(runtime.engine.state.id,"new-game");
+    const pausedGame=await MatchRuntime.load(directory,startedId);
+    assert.equal(pausedGame.engine.state.phase,"paused","switching away must pause a running match");
+    await pausedGame.close();
+    const loadStarted=await fetch(`${base}/api/admin/matches/load`,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({matchId:startedId,requestId:"load-started"})});
+    assert.equal(loadStarted.status,200);
+    assert.equal(runtime.engine.state.phase,"paused");
+    assert.equal((await action({action:"resume",requestId:"resume"})).status,200);
     assert.equal((await action({action:"end",requestId:"end"})).status,200);
     const endedSequence=runtime.engine.lastSequence;
 
     assert.equal((await action({action:"newGame",requestId:"new-game"})).status,200);
+    const draftId=runtime.engine.state.id;
+    assert.match(draftId,/^draft-/);
+    assert.notEqual(draftId,startedId);
     assert.equal(runtime.engine.state.phase,"draft");
     assert.deepEqual(runtime.engine.state.teams.map(team=>team.id),exampleTeams().map(team=>team.id));
     assert.equal(runtime.engine.state.stations.length,exampleTeams().length);
@@ -39,16 +54,19 @@ test("admin can start a fresh draft after ending a game without erasing its even
     assert.equal(runtime.engine.state.reports.length,0);
     const crossroads=await (await fetch(`${base}/`)).text();
     for (const team of exampleTeams()) assert.match(crossroads,new RegExp(`/game/${team.id}`));
-    assert.ok(runtime.engine.lastSequence>endedSequence);
+    assert.equal(runtime.engine.lastSequence,1);
     const resetSequence=runtime.engine.lastSequence;
     assert.equal((await action({action:"newGame",requestId:"new-game"})).status,200);
     assert.equal(runtime.engine.lastSequence,resetSequence,"retrying the reset request must be idempotent");
-    const events=await runtime.store.readEvents();
-    assert.ok(events.some(event=>event.type==="match.ended"));
-    assert.equal(String(events.at(-1)?.type),"match.reset");
-    let replayed:MatchState|undefined;
-    for (const event of events) replayed=applyEvent(replayed,event);
-    assert.deepEqual(replayed,runtime.engine.state);
+    const matches=await (await fetch(`${base}/api/admin/matches`)).json() as {activeMatchId:string;matches:Array<{id:string;phase:string}>};
+    assert.equal(matches.activeMatchId,draftId);
+    assert.equal(matches.matches.find(match=>match.id===startedId)?.phase,"ended");
+    assert.equal(matches.matches.find(match=>match.id==="new-game")?.phase,"draft");
+    const loaded=await fetch(`${base}/api/admin/matches/load`,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({matchId:startedId,requestId:"load-ended"})});
+    assert.equal(loaded.status,200);
+    assert.equal(runtime.engine.state.id,startedId);
+    assert.equal(runtime.engine.state.phase,"ended");
+    assert.ok(runtime.engine.lastSequence>=endedSequence);
   } finally {
     await new Promise<void>((resolve,reject)=>server.close(error=>error?reject(error):resolve()));
     await runtime.close();

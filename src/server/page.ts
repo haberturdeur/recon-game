@@ -31,6 +31,9 @@ summary { cursor:pointer; font-weight:650; }
 .compact { margin:0 0 var(--layout-space); font-size:.85rem; }
 .speed-control-grid { display:grid; gap:var(--layout-space); grid-template-columns:repeat(auto-fit,minmax(190px,1fr)); margin:var(--layout-space) 0; }
 .metrics { display:grid; grid-template-columns:repeat(auto-fit,minmax(105px,1fr)); gap:.5rem; margin:.75rem 0; }
+.match-manager { display:grid; grid-template-columns:minmax(0,1fr) minmax(12rem,2fr) auto; gap:.5rem; align-items:end; margin-top:.65rem; }
+.match-manager > span:first-child { align-self:center; overflow-wrap:anywhere; }
+.match-manager label { margin:0; }
 .metrics>div { display:flex; flex-direction:column; gap:.2rem; padding:.65rem; border:1px solid #b8aa8d; border-radius:8px; background:#fffaf0; }
 .metrics small { color:#665d4d; }
 .metrics strong { font-size:1.3rem; }
@@ -148,6 +151,7 @@ th,td { text-align:left; border-bottom:1px solid #d8cfb9; padding:.4rem; }
 .bandit-recovery-actions button { padding:.35rem .45rem; font-size:.76rem; }
 code { background:#e8dfca; padding:.1rem .3rem; border-radius:3px; }
 @media (max-width:600px) {
+  .match-manager { grid-template-columns:1fr; }
   svg.map { min-height:360px; }
   .admin-topbar { top:var(--layout-space); left:var(--layout-space); right:var(--layout-space); max-width:calc(100vw - 1.5rem); padding:var(--layout-space); gap:var(--layout-space); }
   .admin-topbar h1 { display:none; }

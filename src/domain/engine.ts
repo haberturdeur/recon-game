@@ -23,6 +23,8 @@ export interface CreateMatchInput {
   config: MatchState["config"];
   teams: MatchState["teams"];
   campNodeId: string;
+  resourceChestByTeam?:MatchState["resourceChestByTeam"];
+  idempotencyKey?:string;
 }
 
 export interface MissionQuote {
@@ -38,12 +40,15 @@ function initialMatchState(input:CreateMatchInput):MatchState {
   const stations: Station[] = input.teams.map((team) => ({
     id: `base-${team.id}`, teamId: team.id, kind: "base", nodeId: input.map.defaultBaseNodeId, activeAtMinute: input.config.initialStoryMinute,
   }));
+  const resourceChestByTeam=structuredClone(input.resourceChestByTeam??{});
+  const resourceStorageByTeam=normalizeTeamResourceStorage(input.teams.map(team=>team.id),undefined,undefined);
+  for (const [teamId,chest] of Object.entries(resourceChestByTeam)) if (resourceStorageByTeam[teamId]) resourceStorageByTeam[teamId]=structuredClone(chest.resources);
   return {
     id: input.id, seed: input.seed, phase: "draft", simMinute: input.config.initialStoryMinute,
     map: structuredClone(input.map), config: structuredClone(input.config), teams: structuredClone(input.teams), campNodeId: input.campNodeId,
     resourceStorage:emptyResourceStorage(),
-    resourceStorageByTeam:normalizeTeamResourceStorage(input.teams.map(team=>team.id),undefined,undefined),
-    resourceChestByTeam:{},resourceWithdrawals:[],depoNotificationIds:[],
+    resourceStorageByTeam,
+    resourceChestByTeam,resourceWithdrawals:[],depoNotificationIds:[],
     stations,baits:[],units:[],missions:[],bandits:[],reports:[],discoveries:[],detectionKeys:[],campEncounterKeys:[],processedIdempotencyKeys:[],nextId:1,
   };
 }
@@ -61,6 +66,7 @@ export class MatchEngine {
     if (!input.map.nodes.some((node) => node.id === input.campNodeId)) throw new Error("Camp must be on the road graph");
     const state=initialMatchState(input);
     const engine = new MatchEngine(state, sink, 0);
+    engine.pendingIdempotencyKey=input.idempotencyKey;
     await engine.commit("match.created", structuredClone(state));
     return engine;
   }

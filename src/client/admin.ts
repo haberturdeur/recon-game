@@ -21,6 +21,7 @@ const hiddenMissionRouteIds=new Set<string>();
 let adminRouteSignature="";
 let highlightedMissionRoute="";
 let banditActionPending=false;
+let renderedMatchId="";
 
 const range=(label:string,key:string,minimum:number,maximum:number,step:number,value:number,unit="",scale=1)=>`<label>${label}<span class="range-control"><input data-map-option="${key}" data-output-unit="${unit}" data-output-scale="${scale}" type="range" min="${minimum}" max="${maximum}" step="${step}" value="${value}"><output data-map-output="${key}">${value*scale}${unit}</output></span></label>`;
 
@@ -36,9 +37,9 @@ app.innerHTML = `<div class="admin-shell">
   <button data-action="resume">Pokračovat</button>
   <button class="danger" data-action="end">Ukončit</button>
   <button data-action="reveal">Odhalit výsledky</button>
-  <button class="secondary" data-action="newGame">Nová hra</button>
+  <button class="secondary" data-action="newGame">Nová příprava</button>
   <label>Rychlost simulace<select id="tps">${[0.25,0.5,1,2,5,10,20,50].map(value=>`<option value="${value}">${value} TPS</option>`).join("")}</select></label>
-</div></div></details>
+</div><div class="match-manager"><span>Aktivní hra: <strong id="active-match-id"></strong></span><label>Uložené hry<select id="saved-match"></select></label><button id="load-match" class="secondary">Načíst</button><span id="match-status" class="muted"></span></div></div></details>
 <details class="admin-panel" id="economy-controls" open><summary>Hospodářství</summary><div class="admin-panel-content">
   <p class="muted compact">Ceny dalších nákupů rostou pro každý tým a typ zvlášť. Výsledná cena se zaokrouhluje na celé suroviny.</p>
   <h3>Cena jednorázové jednotky</h3><div class="speed-control-grid">
@@ -213,7 +214,7 @@ function printActiveMap(mode:"single"|"tiled"="single"):void {
 
 async function action(name: string) {
   if (name==="start"&&!previewReady) return;
-  if (name==="newGame"&&!window.confirm("Připravit novou hru? Skončená hra zůstane zachována v protokolu, ale aktuální stav se nahradí novou přípravou.")) return;
+  if (name==="newGame"&&!window.confirm("Připravit novou hru? Aktivní hra se případně pozastaví a zůstane uložená; rozpracovaná příprava se také zachová.")) return;
   try {
     showError("");
     const data=name==="start"?{mapPreviewId:previewMap!.id,...movementSpeeds(),banditCount:Number(document.querySelector<HTMLInputElement>("#bandit-count")!.value),action:name,requestId:createRequestId()}:{action:name,requestId:createRequestId()};
@@ -229,6 +230,30 @@ async function action(name: string) {
     showError((caught as Error).message);
     if (name==="start"&&last?.state.phase==="draft") document.querySelector<HTMLButtonElement>("[data-action=start]")!.disabled=!previewReady;
   }
+}
+
+interface MatchSummary {id:string;phase:AdminLiveState["phase"];simMinute:number;updatedAt:string}
+
+async function refreshMatches():Promise<void> {
+  const payload=await api<{activeMatchId:string;matches:MatchSummary[]}>("/api/admin/matches");
+  const select=document.querySelector<HTMLSelectElement>("#saved-match")!;
+  const selected=select.value;
+  select.innerHTML=payload.matches.map(match=>`<option value="${match.id}">${match.id} · ${phaseCs(match.phase)}</option>`).join("");
+  select.value=payload.matches.some(match=>match.id===selected)?selected:payload.activeMatchId;
+  document.querySelector<HTMLButtonElement>("#load-match")!.disabled=!select.value||select.value===payload.activeMatchId;
+  document.querySelector<HTMLElement>("#active-match-id")!.textContent=payload.activeMatchId;
+}
+
+async function loadSelectedMatch():Promise<void> {
+  const select=document.querySelector<HTMLSelectElement>("#saved-match")!;
+  if (!select.value||select.value===last?.state.id) return;
+  if (last?.state.phase==="running"&&!window.confirm("Načtením jiné hry se aktivní hra pozastaví. Pokračovat?")) return;
+  const status=document.querySelector<HTMLElement>("#match-status")!;
+  try {
+    status.textContent="Načítám…";
+    await api("/api/admin/matches/load",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({matchId:select.value,requestId:createRequestId()})});
+    await refresh(); await refreshMatches(); status.textContent="Hra načtena.";
+  } catch (caught) { showError((caught as Error).message); status.textContent="Načtení se nezdařilo."; }
 }
 
 async function setTps(value: number) {
@@ -607,10 +632,17 @@ async function generatePreview() {
 
 function patch(payload: AdminPayload) {
   const previousPhase=last?.state.phase;
+  const previousMatchId=last?.state.id;
   last = payload;
   const state = payload.state;
+  const changedMatch=previousMatchId!==undefined&&previousMatchId!==state.id;
+  if (changedMatch) {
+    renderedMapId=""; economyControlsInitialized=false; speedControlsInitialized=false; banditCountInitialized=false;
+    hiddenMissionRouteIds.clear(); adminRouteSignature=""; highlightedMissionRoute="";
+  }
+  if (renderedMatchId!==state.id) { renderedMatchId=state.id; void refreshMatches().catch(caught=>showError((caught as Error).message)); }
   document.querySelector<HTMLElement>("#print-price-card")!.innerHTML=printPriceMarkup(state);
-  const enteredFreshDraft=state.phase==="draft"&&previousPhase!==undefined&&previousPhase!=="draft";
+  const enteredFreshDraft=state.phase==="draft"&&previousPhase!==undefined&&(previousPhase!=="draft"||changedMatch);
   if (enteredFreshDraft) {
     previewSequence++;
     previewReady=false; previewMap=undefined; renderedMapId="";
@@ -665,7 +697,7 @@ function patch(payload: AdminPayload) {
     resume: state.phase === "paused",
     end: ["running","paused"].includes(state.phase),
     reveal: state.phase === "ended",
-    newGame: state.phase === "ended" || state.phase === "revealed",
+    newGame: true,
   };
   document.querySelectorAll<HTMLButtonElement>("[data-action]").forEach(button => { button.disabled = !enabled[button.dataset.action!]; });
   const tps = document.querySelector<HTMLSelectElement>("#tps")!;
@@ -701,6 +733,8 @@ document.querySelector<HTMLButtonElement>("#print-map")!.addEventListener("click
 document.querySelector<HTMLButtonElement>("#print-map-tiled")!.addEventListener("click",()=>printActiveMap("tiled"));
 document.querySelector<HTMLSelectElement>("#tps")!.addEventListener("change", event => void setTps(Number((event.currentTarget as HTMLSelectElement).value)));
 document.querySelector<HTMLButtonElement>("#save-economy")!.addEventListener("click",()=>void saveEconomy());
+document.querySelector<HTMLButtonElement>("#load-match")!.addEventListener("click",()=>void loadSelectedMatch());
+document.querySelector<HTMLSelectElement>("#saved-match")!.addEventListener("change",event=>{document.querySelector<HTMLButtonElement>("#load-match")!.disabled=(event.currentTarget as HTMLSelectElement).value===last?.state.id;});
 document.querySelectorAll<HTMLInputElement>("[data-map-option]").forEach(input=>input.addEventListener("input",()=>{updateRangeLabels();markGenerationSettingsChanged();}));
 document.querySelector<HTMLInputElement>("#bandit-count")!.addEventListener("input",event=>{document.querySelector<HTMLOutputElement>("#bandit-count-output")!.value=(event.currentTarget as HTMLInputElement).value;});
 document.querySelector<HTMLInputElement>("#generator-seed")!.addEventListener("input",markGenerationSettingsChanged);

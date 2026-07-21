@@ -22,18 +22,21 @@ event.
      --output data/maps/candidate-1.json
    ```
 
-4. Start a new match archive from that frozen map:
+4. Start the server with an event-specific data directory and the frozen map as
+   the initial draft:
 
    ```sh
-   RECON_DATA_DIR=data \
-   RECON_MATCH_ID=live-2026-07-21 \
+   RECON_DATA_DIR=data/live-2026-07-21 \
    RECON_SEED=live-2026-07-21 \
    RECON_MAP_FILE=data/maps/candidate-1.json \
    PORT=8787 \
    node dist/server/main.js
    ```
 
-5. Never substitute `demo`, `nova-hra3`, or `nova-hra5` for the match ID.
+5. In `/admin`, verify the active draft and saved-game selector. Clicking
+   **Spustit hru** creates the uniquely named live match archive; record the ID
+   shown in the UI. Do not switch to an older `demo`, `nova-hra3`, or
+   `nova-hra5` archive.
 6. Open `/admin`, one team page, and `/depo-mux`. From a phone on the game LAN,
    open the LAN address printed by the server and confirm that its team page
    loads.

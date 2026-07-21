@@ -408,14 +408,14 @@ target map).
 The normal lifecycle is:
 
 ```text
-draft -> running <-> paused -> ended -> revealed
-                       ended/revealed -> draft (new game)
+draft --start as new archive--> running <-> paused -> ended -> revealed
+any saved state --new preparation--> new draft
 ```
 
 There is one admin start action and no organizer readiness gate or countdown.
-That action atomically stores and locks the map currently previewed in the
-generator together with its movement-speed configuration; there is no separate
-map-acceptance step.
+That action creates a uniquely identified match archive and atomically stores
+and locks the map currently previewed in the generator together with its
+movement-speed configuration; there is no separate map-acceptance step.
 Map generation itself is explicit rather than slider-driven. The last successful
 preview and its generator settings are stored with the match and restored when
 the admin interface is reopened; start and balance simulation reuse it without
@@ -423,10 +423,11 @@ running the generator again.
 Only one match ticks at a time, but the installation stores multiple match
 archives.
 
-After a match has ended, the admin may create a new game. This records a reset
-event, retains the completed game in the append-only history, and establishes a
-clean draft with a new seed. The previous map preview remains available as the
-starting point for the next setup.
+The admin UI lists saved matches and can switch the active runtime between them;
+switching away from a running match pauses and snapshots it. Creating a new
+preparation preserves the previous archive and establishes a separate clean
+draft with a new identity and seed. Its previous map preview remains available
+as the starting point for the next setup when one was stored.
 
 Normal configuration is locked at start. Logged emergency overrides may change
 it during play. Ending stops the simulation; revealing makes the hidden camp,
