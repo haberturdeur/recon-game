@@ -26,6 +26,18 @@ test("admin start and new preparation create separate selectable match records",
     assert.notEqual(startedId,"new-game");
     assert.equal(runtime.engine.state.config.banditCount,3);
     assert.equal(runtime.engine.state.bandits.length,3*2);
+    const startedSequence=runtime.engine.lastSequence;
+    const repeatedStart=await action({action:"start",banditCount:3,requestId:"start"});
+    assert.equal(repeatedStart.status,200);
+    assert.equal(((await repeatedStart.json()) as {matchId:string}).matchId,startedId);
+    assert.equal(runtime.engine.lastSequence,startedSequence,"retrying start must not create or mutate another match");
+    const matchesAfterRetry=await (await fetch(`${base}/api/admin/matches`)).json() as {matches:Array<{id:string}>};
+    assert.deepEqual(matchesAfterRetry.matches.map(match=>match.id).sort(),["new-game",startedId].sort());
+
+    const missingLoad=await fetch(`${base}/api/admin/matches/load`,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({matchId:"missing-game",requestId:"load-missing"})});
+    assert.equal(missingLoad.status,400);
+    assert.equal(runtime.engine.state.id,startedId,"a failed load must leave the active match unchanged");
+    assert.equal(runtime.engine.state.phase,"running");
     const loadOriginal=await fetch(`${base}/api/admin/matches/load`,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({matchId:"new-game",requestId:"load-original"})});
     assert.equal(loadOriginal.status,200);
     assert.equal(runtime.engine.state.id,"new-game");

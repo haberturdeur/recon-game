@@ -97,6 +97,15 @@ test("admin start locks the previewed map and speeds, then replay restores them"
     assert.equal(lateSpeeds.status,400);
     const lateSimulation=await fetch(`${base}/api/admin/simulation/run`,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({mapPreviewId:selectedMapId,...speeds,teamId:"modra",ticksPerSecond:1,trials:1,maxRealMinutes:10,resourceIncomeScenarios,startingResources})});
     assert.equal(lateSimulation.status,400);
+
+    const newPreparation=await fetch(`${base}/api/admin/action`,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({action:"newGame",requestId:"new-preparation"})});
+    assert.equal(newPreparation.status,200);
+    const preparationId=((await newPreparation.json()) as {matchId:string}).matchId;
+    assert.match(preparationId,/^draft-/);
+    assert.equal(runtime.engine.state.phase,"draft");
+    const carriedPreview=await (await fetch(`${base}/api/admin/map/preview`)).json() as {preview:{map:RoadMap;settings:typeof settings}};
+    assert.equal(carriedPreview.preview.map.id,selectedMapId,"a new preparation must retain the selected preview");
+    assert.deepEqual(Object.fromEntries(Object.keys(settings).map(key=>[key,carriedPreview.preview.settings[key as keyof typeof settings]])),settings);
   } finally {
     await new Promise<void>((resolve,reject)=>server.close(error=>error?reject(error):resolve()));
     await runtime.close();
