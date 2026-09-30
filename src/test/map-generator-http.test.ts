@@ -19,6 +19,7 @@ test("admin start locks the previewed map and speeds, then replay restores them"
   await new Promise<void>(resolve=>server.listen(0,"127.0.0.1",resolve));
   const base=`http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   let selectedMapId="";
+  let startedMatchId="";
   try {
     const adminAsset=await (await fetch(`${base}/assets/admin.js`)).text();
     assert.match(adminAsset,/Generátor mapy/);
@@ -27,10 +28,19 @@ test("admin start locks the previewed map and speeds, then replay restores them"
     assert.match(adminAsset,/Simulace hráčů/);
     assert.match(adminAsset,/teoretická dolní mez/);
     assert.match(adminAsset,/nejlepší poměr nově garantovaně prohledaných míst/);
-    assert.match(adminAsset,/Analýza hlášení/);
+    assert.match(adminAsset,/Starší analýza hlášení/);
+    assert.match(adminAsset,/Strategie vedená hlášeními/);
     assert.match(adminAsset,/neomezenými zdroji/);
     assert.match(adminAsset,/simulation-matrix/);
     assert.match(adminAsset,/admin-shell/);
+    assert.match(adminAsset,/Uložené hry/);
+    assert.match(adminAsset,/\/api\/admin\/matches\/load/);
+    assert.match(adminAsset,/value="organic-demo"/);
+    assert.match(adminAsset,/"widthKm",\s*80,\s*1000,\s*20,\s*400/);
+    assert.match(adminAsset,/"poiCount",\s*0,\s*500,\s*1,\s*500/);
+    assert.match(adminAsset,/"gridSize",\s*31,\s*301,\s*2,\s*301/);
+    assert.match(adminAsset,/id="bandit-count"[^>]*value="36"/);
+    assert.match(adminAsset,/id="simulation-duration"[^>]*value="90"/);
     assert.match(adminAsset,/Vygenerovat mapu/);
     assert.doesNotMatch(adminAsset,/Použít tuto mapu/);
     const emptyStoredPreview=await (await fetch(`${base}/api/admin/map/preview`)).json() as {preview?:unknown};
@@ -54,22 +64,25 @@ test("admin start locks the previewed map and speeds, then replay restores them"
     assert.equal(storedPreview.preview.map.id,selectedMapId);
     assert.deepEqual(Object.fromEntries(Object.keys(settings).map(key=>[key,storedPreview.preview.settings[key as keyof typeof settings]])),settings);
 
-    const speeds={scout:24,patrol:18,builder:12,bandit:20};
+    const speeds={scout:24,patrol:18,bandit:20};
     const resourceIncomeScenarios=[
       {provisions:5,silver:2,hide:1,lumber:1},
       {provisions:20,silver:10,hide:10,lumber:10},
     ];
-    const simulationResponse=await fetch(`${base}/api/admin/simulation/run`,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({mapPreviewId:selectedMapId,...defaultMovementSpeedsForMap(preview.map),teamId:"modra",ticksPerSecond:1,trials:1,maxRealMinutes:10,resourceIncomeScenarios})});
+    const startingResources={provisions:15,silver:15,hide:0,lumber:0};
+    const simulationResponse=await fetch(`${base}/api/admin/simulation/run`,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({mapPreviewId:selectedMapId,...defaultMovementSpeedsForMap(preview.map),teamId:"modra",ticksPerSecond:1,trials:1,maxRealMinutes:10,resourceIncomeScenarios,startingResources})});
     assert.equal(simulationResponse.status,200);
     const simulation=await simulationResponse.json() as {result:{campCandidates:number;unlimitedResourcesRun:boolean;summaries:Array<{policy:string;trials:number;resourceIncomeScenarioIndex:number|null}>}};
     assert.ok(simulation.result.campCandidates>0);
     assert.equal(simulation.result.unlimitedResourcesRun,true);
-    assert.deepEqual(simulation.result.summaries.map(summary=>summary.policy),["oracle","random","coverage","intelligence","oracle","random","coverage","intelligence","oracle","random","coverage","intelligence"]);
-    assert.equal(simulation.result.summaries.filter(summary=>summary.resourceIncomeScenarioIndex===null).length,4);
+    const policies=["oracle","random","coverage","intelligence","report-led"];
+    assert.deepEqual(simulation.result.summaries.map(summary=>summary.policy),Array.from({length:3},()=>policies).flat());
+    assert.equal(simulation.result.summaries.filter(summary=>summary.resourceIncomeScenarioIndex===null).length,5);
     assert.ok(simulation.result.summaries.every(summary=>summary.trials===1));
 
     const startResponse=await fetch(`${base}/api/admin/action`,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({mapPreviewId:selectedMapId,...speeds,action:"start",requestId:"start-generated"})});
     assert.equal(startResponse.status,200);
+    startedMatchId=((await startResponse.json()) as {matchId:string}).matchId;
     const state=await (await fetch(`${base}/api/admin/state`)).json() as {mapId:string;state:{phase:string;config:{speedKmPerHour:typeof speeds};stations:Array<{kind:string;nodeId:string}>}};
     const appliedMap=await (await fetch(`${base}/api/map/${encodeURIComponent(state.mapId)}`)).json() as {id:string;defaultBaseNodeId:string};
     assert.equal(state.state.phase,"running");
@@ -82,17 +95,30 @@ test("admin start locks the previewed map and speeds, then replay restores them"
     assert.equal(lateApply.status,400);
     const lateSpeeds=await fetch(`${base}/api/admin/config/speeds`,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({...speeds,requestId:"late-speeds"})});
     assert.equal(lateSpeeds.status,400);
-    const lateSimulation=await fetch(`${base}/api/admin/simulation/run`,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({mapPreviewId:selectedMapId,...speeds,teamId:"modra",ticksPerSecond:1,trials:1,maxRealMinutes:10,resourceIncomeScenarios})});
+    const lateSimulation=await fetch(`${base}/api/admin/simulation/run`,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({mapPreviewId:selectedMapId,...speeds,teamId:"modra",ticksPerSecond:1,trials:1,maxRealMinutes:10,resourceIncomeScenarios,startingResources})});
     assert.equal(lateSimulation.status,400);
+
+    const newPreparation=await fetch(`${base}/api/admin/action`,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({action:"newGame",requestId:"new-preparation"})});
+    assert.equal(newPreparation.status,200);
+    const preparationId=((await newPreparation.json()) as {matchId:string}).matchId;
+    assert.match(preparationId,/^draft-/);
+    assert.equal(runtime.engine.state.phase,"draft");
+    const carriedPreview=await (await fetch(`${base}/api/admin/map/preview`)).json() as {preview:{map:RoadMap;settings:typeof settings}};
+    assert.equal(carriedPreview.preview.map.id,selectedMapId,"a new preparation must retain the selected preview");
+    assert.deepEqual(Object.fromEntries(Object.keys(settings).map(key=>[key,carriedPreview.preview.settings[key as keyof typeof settings]])),settings);
   } finally {
     await new Promise<void>((resolve,reject)=>server.close(error=>error?reject(error):resolve()));
     await runtime.close();
   }
 
-  const recovered=await MatchRuntime.load(directory,"generator");
+  const recovered=await MatchRuntime.load(directory,startedMatchId);
   assert.equal(recovered.engine.state.map.id,selectedMapId);
-  assert.deepEqual(recovered.engine.state.config.speedKmPerHour,{scout:24,patrol:18,builder:12,bandit:20});
+  assert.deepEqual(recovered.engine.state.config.speedKmPerHour,{scout:24,patrol:18,bandit:20});
   assert.equal(recovered.engine.state.phase,"paused");
   assert.equal((await recovered.store.readMapPreview())?.map.id,selectedMapId);
   await recovered.close();
+  const originalDraft=await MatchRuntime.load(directory,"generator");
+  assert.equal(originalDraft.engine.state.phase,"draft");
+  assert.equal((await originalDraft.store.readMapPreview())?.map.id,selectedMapId);
+  await originalDraft.close();
 });

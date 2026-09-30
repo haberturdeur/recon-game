@@ -1,4 +1,4 @@
-import { access, mkdir, open, readFile, rename, writeFile } from "node:fs/promises";
+import { access, mkdir, open, readFile, readdir, rename, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import { brotliCompress, brotliDecompress, constants } from "node:zlib";
@@ -6,7 +6,7 @@ import { promisify } from "node:util";
 import { applyEvent } from "../domain/events.js";
 import { compactBanditJourney, expandBanditJourney, type CompactBanditJourney } from "../domain/bandit-journey.js";
 import type { OrganicMapOptions } from "../domain/organic-map.js";
-import type { BanditJourney, DomainEvent, MatchState, RoadMap } from "../domain/types.js";
+import type { BanditJourney, DomainEvent, MatchPhase, MatchState, RoadMap } from "../domain/types.js";
 
 interface SnapshotFileV1 {
   schemaVersion: 1;
@@ -18,6 +18,8 @@ interface MapRef {hash:string;id:string}
 type CompactMatchState=Omit<MatchState,"map"|"bandits">&{bandits:CompactBanditJourney[]};
 interface SnapshotFileV2 {schemaVersion:2;lastSequence:number;mapRef:MapRef;state:CompactMatchState}
 type SnapshotFile=SnapshotFileV1|SnapshotFileV2;
+const matchIdPattern=/^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/;
+const runtimeRegistryFilename="runtime-registry.json";
 
 const compress=promisify(brotliCompress);
 const decompress=promisify(brotliDecompress);
@@ -35,6 +37,21 @@ export interface StoredMapPreview {
   stats:{pois:number;nodes:number;roads:number;playable:boolean};
 }
 
+export interface StoredMatchSummary {
+  id:string;
+  mapName:string;
+  phase:MatchPhase;
+  simMinute:number;
+  createdAt:string;
+  updatedAt:string;
+}
+
+export interface StoredRuntimeRegistry {
+  schemaVersion:1;
+  activeMatchId?:string;
+  transitions:Record<string,string>;
+}
+
 export class MatchStore {
   readonly directory: string;
   readonly eventPath: string;
@@ -44,11 +61,73 @@ export class MatchStore {
   private legacyEventEncodingFound=false;
 
   constructor(rootDirectory: string, readonly matchId: string) {
+    if (!matchIdPattern.test(matchId)) throw new Error("Invalid match ID");
     this.directory = path.join(rootDirectory, matchId);
     this.eventPath = path.join(this.directory, "events.jsonl");
     this.snapshotPath = path.join(this.directory, "snapshot.json");
     this.mapPreviewPath = path.join(this.directory, "map-preview.json");
     this.mapDirectory=path.join(this.directory,"maps");
+  }
+
+  static async list(rootDirectory:string):Promise<StoredMatchSummary[]> {
+    let entries;
+    try { entries=await readdir(rootDirectory,{withFileTypes:true}); }
+    catch (error) { if ((error as NodeJS.ErrnoException).code==="ENOENT") return []; throw error; }
+    const summaries=await Promise.all(entries.filter(entry=>entry.isDirectory()).map(async entry=>{
+      try { return await new MatchStore(rootDirectory,entry.name).summary(); }
+      catch { return undefined; }
+    }));
+    return summaries.filter((summary):summary is StoredMatchSummary=>summary!==undefined)
+      .sort((left,right)=>right.updatedAt.localeCompare(left.updatedAt)||left.id.localeCompare(right.id));
+  }
+
+  static async readRuntimeRegistry(rootDirectory:string):Promise<StoredRuntimeRegistry> {
+    try {
+      const parsed=JSON.parse(await readFile(path.join(rootDirectory,runtimeRegistryFilename),"utf8")) as Partial<StoredRuntimeRegistry>;
+      if (parsed.schemaVersion!==1||!parsed.transitions||typeof parsed.transitions!=="object"||Array.isArray(parsed.transitions)) throw new Error("Invalid runtime registry");
+      const transitions=Object.fromEntries(Object.entries(parsed.transitions).filter(([requestId,matchId])=>requestId.length>0&&typeof matchId==="string"&&matchIdPattern.test(matchId)));
+      const activeMatchId=typeof parsed.activeMatchId==="string"&&matchIdPattern.test(parsed.activeMatchId)?parsed.activeMatchId:undefined;
+      return {schemaVersion:1,...(activeMatchId?{activeMatchId}:{}),transitions};
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code==="ENOENT") return {schemaVersion:1,transitions:{}};
+      throw error;
+    }
+  }
+
+  static async writeRuntimeRegistry(rootDirectory:string,registry:StoredRuntimeRegistry):Promise<void> {
+    await mkdir(rootDirectory,{recursive:true});
+    const target=path.join(rootDirectory,runtimeRegistryFilename);
+    const temporaryPath=`${target}.${process.pid}-${randomUUID()}.tmp`;
+    await writeFile(temporaryPath,JSON.stringify(registry),"utf8");
+    const handle=await open(temporaryPath,"r");
+    try { await handle.sync(); } finally { await handle.close(); }
+    await rename(temporaryPath,target);
+  }
+
+  static async preferredMatchId(rootDirectory:string,requestedMatchId?:string):Promise<string|undefined> {
+    if (requestedMatchId!==undefined) return requestedMatchId;
+    const [registry,matches]=await Promise.all([this.readRuntimeRegistry(rootDirectory),this.list(rootDirectory)]);
+    return matches.some(match=>match.id===registry.activeMatchId)?registry.activeMatchId:matches[0]?.id;
+  }
+
+  async summary():Promise<StoredMatchSummary> {
+    const eventMetadata=await stat(this.eventPath);
+    try {
+      const snapshot=JSON.parse(await readFile(this.snapshotPath,"utf8")) as SnapshotFile;
+      if (!snapshot.state||typeof snapshot.state.id!=="string"||typeof snapshot.state.simMinute!=="number") throw new Error("Invalid match snapshot");
+      const snapshotMetadata=await stat(this.snapshotPath);
+      const mapName=snapshot.schemaVersion===1?snapshot.state.map.name:(await this.loadMap(snapshot.mapRef)).name;
+      return {
+        id:snapshot.state.id,mapName,phase:snapshot.state.phase,simMinute:snapshot.state.simMinute,
+        createdAt:eventMetadata.birthtime.toISOString(),updatedAt:snapshotMetadata.mtime.toISOString(),
+      };
+    } catch {
+      const loaded=await this.load();
+      return {
+        id:loaded.state.id,mapName:loaded.state.map.name,phase:loaded.state.phase,simMinute:loaded.state.simMinute,
+        createdAt:eventMetadata.birthtime.toISOString(),updatedAt:eventMetadata.mtime.toISOString(),
+      };
+    }
   }
 
   async append(event: DomainEvent): Promise<void> {

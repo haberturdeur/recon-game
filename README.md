@@ -51,9 +51,16 @@ Open `http://localhost:8787/admin`. Team pages are available at:
 - `http://localhost:8787/game/oranzova`
 - `http://localhost:8787/game/fialova`
 
-The server prints usable LAN addresses at startup. Match data is stored under
-`data/demo/`. Set `RECON_DATA_DIR`, `RECON_MATCH_ID`, `RECON_SEED`,
-`RECON_CAMP_NODE`, or `PORT` to override the demo defaults.
+The server prints usable LAN addresses at startup. Match data is stored in
+separate generated directories under `data/`. The admin UI lists saved matches,
+switches between them, and creates a separate persisted match whenever
+**Spustit hru** is clicked. **Nová příprava** creates a draft without
+overwriting an active or completed match. `RECON_DATA_DIR` and `PORT` remain
+server settings. `RECON_MATCH_ID` is retained only as a boot-time compatibility
+override; normal match selection happens in the UI. The selected match and
+completed start/new/load requests are stored in a small runtime registry, so a
+restart reopens the same archive and cannot repeat an already completed match
+transition.
 
 On startup, an existing running match is recovered in the paused state. The
 admin must explicitly resume it.
@@ -90,10 +97,10 @@ card. It presents Strength, Intelligence, Agility, and Luck as touch buttons,
 greys out unaffordable or maxed choices, and shows each price against the
 resources currently carried by the card. Strength spends provisions,
 Intelligence spends silver, Agility spends hides, and Luck spends lumber. Each
-upgrade adds one stat point and costs the card's full per-resource carrying
-capacity, equal to its current Strength. Card writes are journaled so an
-interrupted upgrade resumes on the same card without charging twice. Cards with
-zero Strength cannot be enchanted.
+upgrade adds one stat point and costs the selected stat's current level,
+independent of Strength and the other stats. Card writes are journaled so an
+interrupted upgrade resumes on the same card without charging twice. A
+level-zero stat cannot be upgraded.
 
 A separate Card Initializer firmware forcibly prepares player cards without
 adding an overwrite mode to DEPO. It assigns persistent sequential player
@@ -142,12 +149,12 @@ road segments is bundled for routing and simulation tests. Start it as a fresh
 match with:
 
 ```sh
-RECON_MAP=large RECON_MATCH_ID=large-test npm start
+RECON_MAP=large npm start
 ```
 
-Use a new match ID or data directory when changing maps because a stored match
-keeps the immutable map version with which it was created. The large map starts
-at `G10-10`; its default hidden camp is `G16-15`.
+This bootstrap setting is used when the data directory contains no saved match.
+After that, select matches and prepare new games in the admin UI. The large map
+starts at `G10-10`; its default hidden camp is `G16-15`.
 
 ## Generated organic map
 
@@ -158,22 +165,21 @@ roads are cheaper so later routes naturally merge into shared trunks. Start the
 built-in 400 × 400 km version with:
 
 ```sh
-RECON_MAP=organic RECON_MAP_SEED=organic-demo \
-RECON_MATCH_ID=organic-test npm start
+RECON_MAP=organic RECON_MAP_SEED=organic-demo npm start
 ```
 
 The admin page uses one full-screen map for both preparation and the live
 omniscient view. Game controls and status use a collapsible left panel; map
 generation, movement settings, and simulation use a collapsible right panel.
 Map markers retain a minimum screen size when zooming out.
-While a match is in preparation, one panel contains **Generátor mapy**.
-Its default 500 POIs use a 301 × 301 routing grid, which gives dense maps more
-varied road geometry than the earlier coarse grid.
+While a match is in preparation, one panel contains **Generátor mapy**. Its
+default is the original dense `organic-demo` preset: 400 × 400 km, 500 POIs,
+and routing grid 301.
 Changing sliders does not run the expensive generator. **Vygenerovat mapu**
 explicitly creates and stores a new preview beside the match data; reopening the
 admin page restores that map and its settings. **Spustit hru** locks the stored
-preview and the visible movement speeds, without regenerating it, and turns the
-same map into the live view. The preview can also display each team's base, outpost,
+preview and visible movement speeds into a new uniquely identified match,
+without regenerating it. The preview can also display each team's base, outpost,
 stationary scout, or patrol detection curve at true map scale; fill alpha represents the
 probability of detection per hour. Move the cursor over the map, or tap it on a
 touch device, to position the detection probe.
@@ -227,9 +233,7 @@ tune dead-end pruning for a particular map; set it to `0` to disable pruning.
 Start a fresh match from the downloaded map:
 
 ```sh
-RECON_MAP_FILE=data/maps/karlstejnsko.json \
-RECON_MATCH_ID=karlstejnsko-test \
-npm start
+RECON_MAP_FILE=data/maps/karlstejnsko.json npm start
 ```
 
 Once imported, the game needs no internet connection. The admin and team pages

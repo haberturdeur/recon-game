@@ -1,4 +1,5 @@
 import { access, mkdir, readFile } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
 import os from "node:os";
 import path from "node:path";
 import { configForMap } from "../domain/map-config.js";
@@ -8,9 +9,10 @@ import { largeSyntheticCampNodeId, largeSyntheticMap } from "../domain/large-syn
 import type { RoadMap } from "../domain/types.js";
 import { createReconServer } from "./http-server.js";
 import { MatchRuntime } from "./runtime.js";
+import { MatchStore } from "../persistence/match-store.js";
 
 const dataDirectory = path.resolve(process.env.RECON_DATA_DIR ?? "data");
-const matchId = process.env.RECON_MATCH_ID ?? "demo";
+const requestedMatchId = process.env.RECON_MATCH_ID;
 const port = Number(process.env.PORT ?? 8787);
 const mapName = process.env.RECON_MAP ?? "standard";
 const mapFile = process.env.RECON_MAP_FILE;
@@ -29,15 +31,23 @@ const selectedConfig = configForMap(selectedMap, campNodeId, defaultConfig);
 await mkdir(dataDirectory, { recursive:true });
 
 let runtime: MatchRuntime;
-try {
-  await access(path.join(dataDirectory, matchId, "events.jsonl"));
+const matchId=await MatchStore.preferredMatchId(dataDirectory,requestedMatchId);
+let matchExists=false;
+if (matchId) {
+  const selectedStore=new MatchStore(dataDirectory,matchId);
+  try { await access(selectedStore.eventPath); matchExists=true; }
+  catch (error) { if ((error as NodeJS.ErrnoException).code!=="ENOENT") throw error; }
+}
+if (matchId&&matchExists) {
   runtime = await MatchRuntime.load(dataDirectory, matchId);
-} catch {
+} else {
+  const draftId=requestedMatchId??`draft-${new Date().toISOString().replace(/[-:]/g,"").replace(/\.\d{3}Z$/,"").replace("T","-")}-${randomUUID().slice(0,8)}`;
   runtime = await MatchRuntime.create(dataDirectory, {
-    id:matchId, seed:process.env.RECON_SEED ?? "demo-seed", map:selectedMap,
+    id:draftId, seed:process.env.RECON_SEED ?? randomUUID(), map:selectedMap,
     config:selectedConfig, teams:exampleTeams(), campNodeId,
   });
 }
+await runtime.activate();
 runtime.startClock();
 const server = createReconServer(runtime,{newGameTeams:exampleTeams()});
 server.listen(port, "0.0.0.0", () => {

@@ -1,11 +1,12 @@
 import { createHash } from "node:crypto";
 import { applyEvent } from "./events.js";
-import { compactBanditJourney } from "./bandit-journey.js";
+import { banditTravelCondition, compactBanditJourney } from "./bandit-journey.js";
 import { edgeDistance, pointAlongEdge, pointAtNode, routeThrough, shortestDistances, shortestRoute, straightLineKm, type Route } from "./graph.js";
 import { immediateObservationReport, mobileDebrief } from "./reports.js";
 import {
   addResourceCosts, allocateResourceCost,
   emptyResourceStorage, normalizeEconomyConfig, normalizeResourceState, normalizeTeamResourceStorage, resourceKinds, validateResourceCost,
+  progressiveResourceCost,
 } from "./resources.js";
 import type {
   Bait, BanditJourney, BufferedObservation, Discovery, DomainEvent, DomainEventType,
@@ -22,6 +23,8 @@ export interface CreateMatchInput {
   config: MatchState["config"];
   teams: MatchState["teams"];
   campNodeId: string;
+  resourceChestByTeam?:MatchState["resourceChestByTeam"];
+  idempotencyKey?:string;
 }
 
 export interface MissionQuote {
@@ -37,18 +40,16 @@ function initialMatchState(input:CreateMatchInput):MatchState {
   const stations: Station[] = input.teams.map((team) => ({
     id: `base-${team.id}`, teamId: team.id, kind: "base", nodeId: input.map.defaultBaseNodeId, activeAtMinute: input.config.initialStoryMinute,
   }));
-  const units: Unit[] = input.teams.flatMap((team) => ([
-    { id: `scout-${team.id}-1`, teamId: team.id, type: "scout", tierId: "basic", status: "available", stationId: `base-${team.id}`, availableAtMinute: input.config.initialStoryMinute },
-    { id: `patrol-${team.id}-1`, teamId: team.id, type: "patrol", tierId: "basic", status: "available", stationId: `base-${team.id}`, availableAtMinute: input.config.initialStoryMinute },
-    { id: `builder-${team.id}-1`, teamId: team.id, type: "builder", tierId: "standard", status: "available", stationId: `base-${team.id}`, availableAtMinute: input.config.initialStoryMinute },
-  ] as Unit[]));
+  const resourceChestByTeam=structuredClone(input.resourceChestByTeam??{});
+  const resourceStorageByTeam=normalizeTeamResourceStorage(input.teams.map(team=>team.id),undefined,undefined);
+  for (const [teamId,chest] of Object.entries(resourceChestByTeam)) if (resourceStorageByTeam[teamId]) resourceStorageByTeam[teamId]=structuredClone(chest.resources);
   return {
     id: input.id, seed: input.seed, phase: "draft", simMinute: input.config.initialStoryMinute,
     map: structuredClone(input.map), config: structuredClone(input.config), teams: structuredClone(input.teams), campNodeId: input.campNodeId,
     resourceStorage:emptyResourceStorage(),
-    resourceStorageByTeam:normalizeTeamResourceStorage(input.teams.map(team=>team.id),undefined,undefined),
-    resourceChestByTeam:{},resourceWithdrawals:[],depoNotificationIds:[],
-    stations,baits:[],units,missions:[],bandits:[],reports:[],discoveries:[],detectionKeys:[],campEncounterKeys:[],processedIdempotencyKeys:[],nextId:1,
+    resourceStorageByTeam,
+    resourceChestByTeam,resourceWithdrawals:[],depoNotificationIds:[],
+    stations,baits:[],units:[],missions:[],bandits:[],reports:[],discoveries:[],detectionKeys:[],campEncounterKeys:[],processedIdempotencyKeys:[],nextId:1,
   };
 }
 
@@ -65,6 +66,7 @@ export class MatchEngine {
     if (!input.map.nodes.some((node) => node.id === input.campNodeId)) throw new Error("Camp must be on the road graph");
     const state=initialMatchState(input);
     const engine = new MatchEngine(state, sink, 0);
+    engine.pendingIdempotencyKey=input.idempotencyKey;
     await engine.commit("match.created", structuredClone(state));
     return engine;
   }
@@ -101,19 +103,14 @@ export class MatchEngine {
 
   async configureEconomy(input: {
     economy: EconomyConfig;
-    patrolTravelProvisionsPerKm: Record<string, number>;
-    scoutTravelProvisionsPerKm: Record<string, number>;
-    builderTravelProvisionsPerKm: number;
+    patrolTravelProvisionsPerKm:number;
+    scoutTravelProvisionsPerKm:number;
   }): Promise<void> {
-    for (const [type, cost] of Object.entries(input.economy.recruitmentCosts)) validateResourceCost(cost, `${type} recruitment`);
+    for (const [type,cost] of Object.entries(input.economy.unitCosts)) validateResourceCost(cost,`${type} unit`);
+    validateResourceCost(input.economy.baitCost, "bait");
     validateResourceCost(input.economy.towerCost, "tower");
-    const validateRates = (rates: Record<string, number>, configured: Record<string, unknown>, label: string) => {
-      if (Object.keys(configured).some((tierId) => rates[tierId] === undefined)) throw new Error(`${label} travel rates must cover every configured tier`);
-      if (Object.entries(rates).some(([tierId, rate]) => !configured[tierId] || !Number.isFinite(rate) || rate < 0 || rate > 1_000)) throw new Error(`${label} travel rates are invalid`);
-    };
-    validateRates(input.patrolTravelProvisionsPerKm, this.state.config.patrolTiers, "Patrol");
-    validateRates(input.scoutTravelProvisionsPerKm, this.state.config.scoutTiers, "Scout");
-    if (!Number.isFinite(input.builderTravelProvisionsPerKm) || input.builderTravelProvisionsPerKm < 0 || input.builderTravelProvisionsPerKm > 1_000) throw new Error("Builder travel rate is invalid");
+    if (Object.values(input.economy.priceMultipliers).some(value=>!Number.isFinite(value)||value<1||value>10)) throw new Error("Progressive price multipliers must be between 1 and 10");
+    if (![input.patrolTravelProvisionsPerKm,input.scoutTravelProvisionsPerKm].every(rate=>Number.isFinite(rate)&&rate>=0&&rate<=1_000)) throw new Error("Unit travel rates are invalid");
     await this.commit("match.economyConfigured", structuredClone(input));
   }
 
@@ -134,7 +131,7 @@ export class MatchEngine {
     if (!Number.isSafeInteger(revision)||revision<0) throw new Error("Invalid chest revision");
     for (const resource of resourceKinds) if (!Number.isSafeInteger(resources[resource])||resources[resource]<0) throw new Error("Invalid chest resources");
     const assigned=this.state.resourceChestByTeam[teamId];
-    if (assigned&&assigned.depoId!==depoId) throw new Error("Team already has a different DEPO chest");
+    if (assigned&&assigned.depoId!==depoId) throw new Error("Each team can have at most one DEPO chest");
     if (Object.entries(this.state.resourceChestByTeam).some(([otherTeamId,chest])=>otherTeamId!==teamId&&chest.depoId===depoId)) throw new Error("DEPO chest already belongs to a different team");
     if (assigned&&revision<assigned.revision) throw new Error("Stale chest revision");
     if (assigned&&revision===assigned.revision) {
@@ -230,7 +227,7 @@ export class MatchEngine {
 
   async dispatchRecoveringBanditNow(banditId:string):Promise<void> {
     const copies=this.recoveringBanditCopies(banditId);
-    const journeys=copies.map(copy=>this.banditJourney(copy.teamId,copy.banditId,copy.index,copy.destinationNodeId,this.state.simMinute,undefined,copy.baitId));
+    const journeys=copies.map(copy=>this.banditJourney(copy.teamId,copy.banditId,copy.index,copy.destinationNodeId,this.state.simMinute,copy.baitId));
     await this.commit("bandit.journeysReplaced",{banditId,journeys:journeys.map(compactBanditJourney)});
   }
 
@@ -239,144 +236,82 @@ export class MatchEngine {
     await this.commit("bandit.removed",{banditId});
   }
 
-  async dispatchPatrol(teamId: string, unitId: string, waypointNodeIds: string[]): Promise<Mission> {
-    const { unit, station } = this.availableUnit(teamId, unitId, "patrol");
-    const tier = this.state.config.patrolTiers[unit.tierId];
-    if (!tier) throw new Error("Unknown patrol tier");
-    if (waypointNodeIds.length > (tier.maxWaypoints ?? 0)) throw new Error("Too many patrol waypoints");
+  async dispatchPatrol(teamId:string,originStationId:string,waypointNodeIds:string[]):Promise<Mission> {
+    const station=this.missionOrigin(teamId,originStationId);
+    if (waypointNodeIds.length>this.state.config.patrolMaxWaypoints) throw new Error("Too many patrol waypoints");
+    this.requireMissionTargetsWithinDeployment(station,waypointNodeIds);
     const route = routeThrough(this.state.map, [station.nodeId, ...waypointNodeIds, station.nodeId]);
-    return this.dispatchTravelMission(teamId, unit, station, "patrol", route, tier.travelCostPerKm);
+    return this.dispatchTravelMission(teamId,"patrol",station,route,this.state.config.patrolTravelCostPerKm);
   }
 
-  quotePatrol(teamId: string, unitId: string, waypointNodeIds: string[]): MissionQuote {
-    const { unit, station } = this.availableUnit(teamId, unitId, "patrol");
-    const tier = this.state.config.patrolTiers[unit.tierId];
-    if (!tier) throw new Error("Unknown patrol tier");
-    if (waypointNodeIds.length > (tier.maxWaypoints ?? 0)) throw new Error("Too many patrol waypoints");
+  quotePatrol(teamId:string,originStationId:string,waypointNodeIds:string[]):MissionQuote {
+    const station=this.missionOrigin(teamId,originStationId);
+    if (waypointNodeIds.length>this.state.config.patrolMaxWaypoints) throw new Error("Too many patrol waypoints");
+    this.requireMissionTargetsWithinDeployment(station,waypointNodeIds);
     const route = routeThrough(this.state.map, [station.nodeId, ...waypointNodeIds, station.nodeId]);
-    return this.quote(route, this.speed(unit.type), tier.travelCostPerKm);
+    return this.quote(route,this.speed("patrol"),this.state.config.patrolTravelCostPerKm,this.unitCost(teamId,"patrol"));
   }
 
-  async dispatchScout(teamId: string, unitId: string, destinationNodeId: string, stayMinutes: number): Promise<Mission> {
-    const { unit, station } = this.availableUnit(teamId, unitId, "scout");
-    const tier = this.state.config.scoutTiers[unit.tierId];
-    if (!tier) throw new Error("Unknown scout tier");
-    if (stayMinutes < 0 || stayMinutes > (tier.maxStayMinutes ?? 0)) throw new Error("Scout stay exceeds tier limit");
+  async dispatchScout(teamId:string,originStationId:string,destinationNodeId:string,stayMinutes:number):Promise<Mission> {
+    const station=this.missionOrigin(teamId,originStationId);
+    if (stayMinutes<0||stayMinutes>this.state.config.scoutMaxStayMinutes) throw new Error("Scout stay exceeds limit");
+    this.requireMissionTargetsWithinDeployment(station,[destinationNodeId]);
     const outbound = shortestRoute(this.state.map, station.nodeId, destinationNodeId);
     const inbound = shortestRoute(this.state.map, destinationNodeId, station.nodeId);
     const route = { nodeIds: [...outbound.nodeIds, ...inbound.nodeIds.slice(1)], distanceKm: outbound.distanceKm + inbound.distanceKm };
-    const segments = this.travelSegments(outbound.nodeIds, this.state.simMinute, this.speed(unit.type));
+    const segments = this.travelSegments(outbound.nodeIds, this.state.simMinute, this.speed("scout"));
     const arrival = segments.at(-1)?.endMinute ?? this.state.simMinute;
     segments.push({ fromNodeId: destinationNodeId, toNodeId: destinationNodeId, startMinute: arrival, endMinute: arrival + stayMinutes, mode: "site" });
-    segments.push(...this.travelSegments(inbound.nodeIds, arrival + stayMinutes, this.speed(unit.type)));
-    return this.commitMission({ teamId, unit, station, type: "scout", route, segments, rate: tier.travelCostPerKm });
+    segments.push(...this.travelSegments(inbound.nodeIds, arrival + stayMinutes, this.speed("scout")));
+    return this.commitMission({teamId,type:"scout",station,route,segments,rate:this.state.config.scoutTravelCostPerKm});
   }
 
-  quoteScout(teamId: string, unitId: string, destinationNodeId: string, stayMinutes: number): MissionQuote {
-    const { unit, station } = this.availableUnit(teamId, unitId, "scout");
-    const tier = this.state.config.scoutTiers[unit.tierId];
-    if (!tier) throw new Error("Unknown scout tier");
-    if (stayMinutes < 0 || stayMinutes > (tier.maxStayMinutes ?? 0)) throw new Error("Scout stay exceeds tier limit");
+  quoteScout(teamId:string,originStationId:string,destinationNodeId:string,stayMinutes:number):MissionQuote {
+    const station=this.missionOrigin(teamId,originStationId);
+    if (stayMinutes<0||stayMinutes>this.state.config.scoutMaxStayMinutes) throw new Error("Scout stay exceeds limit");
+    this.requireMissionTargetsWithinDeployment(station,[destinationNodeId]);
     const outbound = shortestRoute(this.state.map, station.nodeId, destinationNodeId);
     const inbound = shortestRoute(this.state.map, destinationNodeId, station.nodeId);
     const route = { nodeIds: [...outbound.nodeIds, ...inbound.nodeIds.slice(1)], distanceKm: outbound.distanceKm + inbound.distanceKm };
-    const quote = this.quote(route, this.speed(unit.type), tier.travelCostPerKm);
+    const quote = this.quote(route,this.speed("scout"),this.state.config.scoutTravelCostPerKm,this.unitCost(teamId,"scout"));
     quote.endsAtMinute += stayMinutes;
     return quote;
   }
 
-  async dispatchConstruction(teamId: string, unitId: string, targetNodeId: string): Promise<Mission> {
-    const { unit, station } = this.availableUnit(teamId, unitId, "builder");
-    const outbound = shortestRoute(this.state.map, station.nodeId, targetNodeId);
-    const limit = station.kind === "base" ? this.state.config.baseDeploymentKm : this.state.config.outpostDeploymentKm;
-    if (outbound.distanceKm > limit) throw new Error("Construction target is beyond deployment range");
-    const inbound = shortestRoute(this.state.map, targetNodeId, station.nodeId);
-    const route = { nodeIds: [...outbound.nodeIds, ...inbound.nodeIds.slice(1)], distanceKm: outbound.distanceKm + inbound.distanceKm };
-    const segments = this.travelSegments(outbound.nodeIds, this.state.simMinute, this.speed("builder"));
-    const arrival = segments.at(-1)?.endMinute ?? this.state.simMinute;
-    segments.push({ fromNodeId: targetNodeId, toNodeId: targetNodeId, startMinute: arrival, endMinute: arrival + this.state.config.constructionMinutes, mode: "build" });
-    segments.push(...this.travelSegments(inbound.nodeIds, arrival + this.state.config.constructionMinutes, this.speed("builder")));
-    return this.commitMission({ teamId, unit, station, type: "construction", route, segments, rate: this.state.config.builderTravelCostPerKm, extraCost: this.state.config.economy.towerCost, outpostId: this.newId("outpost") });
+  async dispatchConstruction(teamId:string,originStationId:string,targetNodeId:string):Promise<Station> {
+    const station=this.constructionOrigin(teamId,originStationId,targetNodeId);
+    const resourceSpend=allocateResourceCost(this.resourceStorageForTeam(teamId),this.towerCost(teamId));
+    const outpost:Station={id:this.newId("outpost"),teamId,kind:"outpost",nodeId:targetNodeId,activeAtMinute:this.state.simMinute};
+    const withdrawal=this.resourceWithdrawal(outpost.id,teamId,resourceSpend);
+    await this.commit("outpost.built",{station:outpost,resourceSpend,...(withdrawal?{withdrawal}:{})});
+    await this.detectCamp();
+    return outpost;
   }
 
-  quoteConstruction(teamId: string, unitId: string, targetNodeId: string): MissionQuote {
-    const { station } = this.availableUnit(teamId, unitId, "builder");
-    const outbound = shortestRoute(this.state.map, station.nodeId, targetNodeId);
-    const limit = station.kind === "base" ? this.state.config.baseDeploymentKm : this.state.config.outpostDeploymentKm;
-    if (outbound.distanceKm > limit) throw new Error("Construction target is beyond deployment range");
-    const inbound = shortestRoute(this.state.map, targetNodeId, station.nodeId);
-    const route = { nodeIds: [...outbound.nodeIds, ...inbound.nodeIds.slice(1)], distanceKm: outbound.distanceKm + inbound.distanceKm };
-    const quote = this.quote(route, this.speed("builder"), this.state.config.builderTravelCostPerKm, this.state.config.economy.towerCost);
-    quote.endsAtMinute += this.state.config.constructionMinutes;
-    return quote;
+  quoteConstruction(teamId:string,originStationId:string,targetNodeId:string):MissionQuote {
+    const station=this.constructionOrigin(teamId,originStationId,targetNodeId);
+    const route=shortestRoute(this.state.map,station.nodeId,targetNodeId);
+    return {routeNodeIds:route.nodeIds,startsAtMinute:this.state.simMinute,endsAtMinute:this.state.simMinute,totalDistanceKm:route.distanceKm,travelCost:0,resourceCost:this.towerCost(teamId)};
   }
 
-  async dispatchBait(teamId:string,unitId:string,targetNodeId:string):Promise<Mission> {
-    const {unit,station}=this.availableUnit(teamId,unitId,"builder");
-    const outbound=shortestRoute(this.state.map,station.nodeId,targetNodeId);
-    const limit=station.kind==="base"?this.state.config.baseDeploymentKm:this.state.config.outpostDeploymentKm;
-    if (outbound.distanceKm>limit) throw new Error("Construction target is beyond deployment range");
-    const inbound=shortestRoute(this.state.map,targetNodeId,station.nodeId);
-    const route={nodeIds:[...outbound.nodeIds,...inbound.nodeIds.slice(1)],distanceKm:outbound.distanceKm+inbound.distanceKm};
-    const segments=this.travelSegments(outbound.nodeIds,this.state.simMinute,this.speed("builder"));
-    const arrival=segments.at(-1)?.endMinute??this.state.simMinute;
-    segments.push({fromNodeId:targetNodeId,toNodeId:targetNodeId,startMinute:arrival,endMinute:arrival+this.state.config.constructionMinutes,mode:"build"});
-    segments.push(...this.travelSegments(inbound.nodeIds,arrival+this.state.config.constructionMinutes,this.speed("builder")));
-    return this.commitMission({teamId,unit,station,type:"bait",route,segments,rate:this.state.config.builderTravelCostPerKm,baitId:this.newId("bait")});
+  async dispatchBait(teamId:string,originStationId:string,targetNodeId:string):Promise<Bait> {
+    const station=this.constructionOrigin(teamId,originStationId,targetNodeId);
+    const route=shortestRoute(this.state.map,station.nodeId,targetNodeId);
+    const travelCost=Math.ceil(route.distanceKm*this.state.config.scoutTravelCostPerKm);
+    const resourceCost=addResourceCosts({provisions:travelCost},this.state.config.economy.baitCost);
+    const resourceSpend=allocateResourceCost(this.resourceStorageForTeam(teamId),resourceCost);
+    const bait:Bait={id:this.newId("bait"),teamId,nodeId:targetNodeId,activeAtMinute:this.state.simMinute,status:"active"};
+    const withdrawal=this.resourceWithdrawal(bait.id,teamId,resourceSpend);
+    await this.commit("bait.built",{bait,resourceSpend,...(withdrawal?{withdrawal}:{})});
+    await this.assignActiveBaits();
+    return bait;
   }
 
-  quoteBait(teamId:string,unitId:string,targetNodeId:string):MissionQuote {
-    const {station}=this.availableUnit(teamId,unitId,"builder");
-    const outbound=shortestRoute(this.state.map,station.nodeId,targetNodeId);
-    const limit=station.kind==="base"?this.state.config.baseDeploymentKm:this.state.config.outpostDeploymentKm;
-    if (outbound.distanceKm>limit) throw new Error("Construction target is beyond deployment range");
-    const inbound=shortestRoute(this.state.map,targetNodeId,station.nodeId);
-    const route={nodeIds:[...outbound.nodeIds,...inbound.nodeIds.slice(1)],distanceKm:outbound.distanceKm+inbound.distanceKm};
-    const quote=this.quote(route,this.speed("builder"),this.state.config.builderTravelCostPerKm);
-    quote.endsAtMinute+=this.state.config.constructionMinutes;
-    return quote;
-  }
-
-  quoteTransfer(teamId: string, unitId: string, destinationStationId: string): MissionQuote {
-    const unit = this.state.units.find((candidate) => candidate.id === unitId && candidate.teamId === teamId);
-    if (!unit || unit.status !== "available") throw new Error("Unit is not available");
-    const station = this.stationFor(unit.stationId, teamId);
-    const destination = this.stationFor(destinationStationId, teamId);
-    const route = shortestRoute(this.state.map, station.nodeId, destination.nodeId);
-    const rate = unit.type === "patrol" ? this.state.config.patrolTiers[unit.tierId]?.travelCostPerKm
-      : unit.type === "scout" ? this.state.config.scoutTiers[unit.tierId]?.travelCostPerKm : this.state.config.builderTravelCostPerKm;
-    if (rate === undefined) throw new Error("Unknown unit tier");
-    return this.quote(route, this.speed(unit.type), rate);
-  }
-
-  async transfer(teamId: string, unitId: string, destinationStationId: string): Promise<Mission> {
-    const unit = this.state.units.find((candidate) => candidate.id === unitId && candidate.teamId === teamId);
-    if (!unit || unit.status !== "available") throw new Error("Unit is not available");
-    const station = this.stationFor(unit.stationId, teamId);
-    const destination = this.stationFor(destinationStationId, teamId);
-    const route = shortestRoute(this.state.map, station.nodeId, destination.nodeId);
-    const rate = unit.type === "patrol" ? this.state.config.patrolTiers[unit.tierId]?.travelCostPerKm
-      : unit.type === "scout" ? this.state.config.scoutTiers[unit.tierId]?.travelCostPerKm
-      : this.state.config.builderTravelCostPerKm;
-    if (rate === undefined) throw new Error("Unknown unit tier");
-    const segments = this.travelSegments(route.nodeIds, this.state.simMinute, this.speed(unit.type));
-    return this.commitMission({ teamId, unit, station, type: "transfer", route, segments, rate, destinationStationId });
-  }
-
-  async recruit(teamId: string, type: UnitType, tierId: string): Promise<Unit> {
-    this.requireRunning();
-    this.team(teamId);
-    if (type === "patrol" && !this.state.config.patrolTiers[tierId]) throw new Error("Unknown patrol tier");
-    if (type === "scout" && !this.state.config.scoutTiers[tierId]) throw new Error("Unknown scout tier");
-    const resourceSpend = allocateResourceCost(this.resourceStorageForTeam(teamId), this.state.config.economy.recruitmentCosts[type]);
-    if (type === "builder") tierId = "standard";
-    const unit: Unit = {
-      id: this.newId(type), teamId, type, tierId, status: "recruiting", stationId: `base-${teamId}`,
-      availableAtMinute: this.state.simMinute + this.state.config.recruitmentMinutes[type],
-    };
-    const withdrawal=this.resourceWithdrawal(unit.id,teamId,resourceSpend);
-    await this.commit("unit.recruitmentStarted", { unit, resourceSpend, ...(withdrawal?{withdrawal}:{}) });
-    return unit;
+  quoteBait(teamId:string,originStationId:string,targetNodeId:string):MissionQuote {
+    const station=this.constructionOrigin(teamId,originStationId,targetNodeId);
+    const route=shortestRoute(this.state.map,station.nodeId,targetNodeId);
+    const travelCost=Math.ceil(route.distanceKm*this.state.config.scoutTravelCostPerKm);
+    return {routeNodeIds:route.nodeIds,startsAtMinute:this.state.simMinute,endsAtMinute:this.state.simMinute,totalDistanceKm:route.distanceKm,travelCost,resourceCost:addResourceCosts({provisions:travelCost},this.state.config.economy.baitCost)};
   }
 
   async setReportStatus(teamId: string, reportId: string, status: "read" | "delivered"): Promise<void> {
@@ -390,11 +325,8 @@ export class MatchEngine {
     const target = this.state.simMinute + simMinutes;
     while (this.state.simMinute < target) {
       this.state.simMinute = Math.min(target, this.state.simMinute + 1);
-      await this.activateOutposts();
-      await this.activateBaits();
       await this.detectCamp();
       await this.detectBandits();
-      await this.finishRecruitment();
       await this.finishMissions();
       await this.rollBanditJourneys();
     }
@@ -404,7 +336,7 @@ export class MatchEngine {
     const team = this.team(teamId);
     const result: TeamView = {
       id: this.state.id, phase: this.state.phase, simMinute: this.state.simMinute, map: this.state.map, team,
-      economy: this.state.config.economy, resourceStorage: this.resourceStorageForTeam(teamId),
+      economy:this.state.config.economy,resourceStorage:this.resourceStorageForTeam(teamId),
       stations: this.state.stations.filter((item) => item.teamId === teamId),
       units: this.state.units.filter((item) => item.teamId === teamId),
       missions: this.state.missions.filter((item) => item.teamId === teamId).map((mission) => ({ ...mission, bufferedObservations: [] })),
@@ -431,9 +363,19 @@ export class MatchEngine {
     });
   }
 
-  private async dispatchTravelMission(teamId: string, unit: Unit, station: Station, type: Mission["type"], route: Route, rate: number): Promise<Mission> {
-    const segments = this.travelSegments(route.nodeIds, this.state.simMinute, this.speed(unit.type));
-    return this.commitMission({ teamId, unit, station, type, route, segments, rate });
+  private async dispatchTravelMission(teamId:string,type:UnitType,station:Station,route:Route,rate:number):Promise<Mission> {
+    const segments=this.travelSegments(route.nodeIds,this.state.simMinute,this.speed(type));
+    return this.commitMission({teamId,type,station,route,segments,rate});
+  }
+
+  private unitCost(teamId:string,type:UnitType):ResourceCost {
+    const purchaseIndex=this.state.missions.filter(mission=>mission.teamId===teamId&&mission.type===type).length;
+    return progressiveResourceCost(this.state.config.economy.unitCosts[type],this.state.config.economy.priceMultipliers[type],purchaseIndex);
+  }
+
+  private towerCost(teamId:string):ResourceCost {
+    const purchaseIndex=this.state.stations.filter(station=>station.teamId===teamId&&station.kind==="outpost").length;
+    return progressiveResourceCost(this.state.config.economy.towerCost,this.state.config.economy.priceMultipliers.tower,purchaseIndex);
   }
 
   private quote(route: Route, speedKmPerHour: number, rate: number, extraCost: ResourceCost = {}): MissionQuote {
@@ -448,22 +390,20 @@ export class MatchEngine {
     };
   }
 
-  private async commitMission(input: { teamId: string; unit: Unit; station: Station; type: Mission["type"]; route: Route; segments: TrajectorySegment[]; rate: number; extraCost?: ResourceCost; outpostId?: string; baitId?:string; destinationStationId?: string }): Promise<Mission> {
+  private async commitMission(input:{teamId:string;type:UnitType;station:Station;route:Route;segments:TrajectorySegment[];rate:number}):Promise<Mission> {
     this.requireRunning();
     const travelCost = Math.ceil(input.route.distanceKm * input.rate);
-    const resourceCost = addResourceCosts({ provisions: travelCost }, input.extraCost ?? {});
+    const resourceCost=addResourceCosts({provisions:travelCost},this.unitCost(input.teamId,input.type));
     const resourceSpend = allocateResourceCost(this.resourceStorageForTeam(input.teamId), resourceCost);
+    const unit:Unit={id:this.newId(input.type),teamId:input.teamId,type:input.type,stationId:input.station.id};
     const mission: Mission = {
-      id: this.newId("mission"), teamId: input.teamId, unitId: input.unit.id, type: input.type,
+      id: this.newId("mission"), teamId: input.teamId, unitId: unit.id, type: input.type,
       originStationId: input.station.id, routeNodeIds: input.route.nodeIds, segments: input.segments,
       startsAtMinute: this.state.simMinute, endsAtMinute: input.segments.at(-1)?.endMinute ?? this.state.simMinute,
       travelCost, resourceCost, status: "active", bufferedObservations: [],
     };
-    if (input.outpostId) mission.outpostId = input.outpostId;
-    if (input.baitId) mission.baitId=input.baitId;
-    if (input.destinationStationId) mission.destinationStationId = input.destinationStationId;
     const withdrawal=this.resourceWithdrawal(mission.id,input.teamId,resourceSpend);
-    await this.commit("mission.dispatched", { mission, resourceSpend, ...(withdrawal?{withdrawal}:{}) });
+    await this.commit("mission.dispatched",{mission,unit,resourceSpend,...(withdrawal?{withdrawal}:{})});
     return mission;
   }
 
@@ -485,31 +425,6 @@ export class MatchEngine {
     return segments;
   }
 
-  private async activateOutposts(): Promise<void> {
-    for (const mission of this.state.missions.filter((item) => item.type === "construction" && item.status === "active" && item.outpostId)) {
-      const build = mission.segments.find((segment) => segment.mode === "build");
-      if (!build || build.endMinute > this.state.simMinute || this.state.stations.some((station) => station.id === mission.outpostId)) continue;
-      const station: Station = { id: mission.outpostId!, teamId: mission.teamId, kind: "outpost", nodeId: build.toNodeId, activeAtMinute: build.endMinute };
-      await this.commit("outpost.activated", { station });
-    }
-  }
-
-  private async activateBaits():Promise<void> {
-    for (const mission of this.state.missions.filter(item=>item.type==="bait"&&item.status==="active"&&item.baitId)) {
-      const build=mission.segments.find(segment=>segment.mode==="build");
-      if (!build||build.endMinute>this.state.simMinute||this.state.baits.some(bait=>bait.id===mission.baitId)) continue;
-      const bait:Bait={id:mission.baitId!,teamId:mission.teamId,nodeId:build.toNodeId,activeAtMinute:build.endMinute,status:"active"};
-      await this.commit("bait.activated",{bait});
-      await this.assignActiveBaits();
-    }
-  }
-
-  private async finishRecruitment(): Promise<void> {
-    for (const unit of this.state.units.filter((candidate) => candidate.status === "recruiting" && candidate.availableAtMinute <= this.state.simMinute)) {
-      await this.commit("unit.recruited", { unitId: unit.id });
-    }
-  }
-
   private async finishMissions(): Promise<void> {
     for (const mission of this.state.missions.filter((candidate) => candidate.status === "active" && candidate.endsAtMinute <= this.state.simMinute)) {
       if (mission.type === "scout" || mission.type === "patrol") {
@@ -517,9 +432,7 @@ export class MatchEngine {
         const report = mobileDebrief(this.state, this.newId("report"), mission.teamId, label, mission.bufferedObservations);
         await this.commit("report.created", { report });
       }
-      const payload: { missionId: string; destinationStationId?: string } = { missionId: mission.id };
-      if (mission.type === "transfer" && mission.destinationStationId) payload.destinationStationId = mission.destinationStationId;
-      await this.commit("mission.completed", payload);
+      await this.commit("mission.completed",{missionId:mission.id});
     }
   }
 
@@ -580,6 +493,13 @@ export class MatchEngine {
           id: this.newId("observation"), observedAtMinute: this.state.simMinute, nodeId,
           direction: this.directionForJourney(journey), kind: "bandit",
         };
+        const roadSegment=this.segmentAt(journey.segments,this.state.simMinute);
+        if (roadSegment?.mode==="travel"&&roadSegment.fromNodeId!==roadSegment.toNodeId) {
+          observation.roadFromNodeId=roadSegment.fromNodeId;
+          observation.roadToNodeId=roadSegment.toNodeId;
+        }
+        const travelCondition=banditTravelCondition(journey,this.state.simMinute);
+        if (travelCondition&&this.random01(`${key}:travel-condition`)<.65) observation.travelCondition=travelCondition;
         const payload: { detectionKey: string; observation: BufferedObservation; missionId?: string } = { detectionKey: key, observation };
         if (source.missionId) payload.missionId = source.missionId;
         await this.commit("observation.detected", payload);
@@ -607,11 +527,23 @@ export class MatchEngine {
   }
 
   private async startBanditJourney(teamId:string,banditId:string,index:number,departureMinute:number,initialRadiusFraction?:number):Promise<void> {
-    const destinationNodeId=this.banditDestinationNodeId(banditId,index);
-    const initialPositionNodeId=initialRadiusFraction===undefined?undefined:this.banditDestinationNodeId(`${banditId}:initial`,index,initialRadiusFraction);
-    const journey=this.banditJourney(teamId,banditId,index,destinationNodeId,departureMinute,initialPositionNodeId);
+    const journey=initialRadiusFraction===undefined
+      ? this.banditJourney(teamId,banditId,index,this.banditDestinationNodeId(banditId,index),departureMinute)
+      : this.initialReturningBanditJourney(teamId,banditId,index,this.banditDestinationNodeId(`${banditId}:initial`,index,initialRadiusFraction),departureMinute);
     await this.commit("bandit.journeyStarted",{journey:compactBanditJourney(journey)});
     await this.assignActiveBaits();
+  }
+
+  private initialReturningBanditJourney(teamId:string,banditId:string,index:number,originNodeId:string,returnMinute:number):BanditJourney {
+    const inbound=shortestRoute(this.state.map,originNodeId,this.state.campNodeId);
+    const startsAtMinute=returnMinute-this.state.config.banditPauseMinutes;
+    const segments:TrajectorySegment[]=[{
+      fromNodeId:originNodeId,toNodeId:originNodeId,startMinute:startsAtMinute,endMinute:returnMinute,mode:"pause",
+    },...this.travelSegments(inbound.nodeIds,returnMinute,this.speed("bandit"))];
+    return {
+      teamId,banditId,index,destinationNodeId:originNodeId,routeNodeIds:inbound.nodeIds,
+      segments,startsAtMinute,endsAtMinute:segments.at(-1)?.endMinute??returnMinute,
+    };
   }
 
   private banditDestinationNodeId(banditId:string,index:number,destinationRadiusFraction?:number):string {
@@ -633,23 +565,19 @@ export class MatchEngine {
     return nearby[this.integerBetween(`${banditId}:${index}:destination-direction`,0,nearby.length-1)]!.id;
   }
 
-  private banditJourney(teamId:string,banditId:string,index:number,destinationNodeId:string,departureMinute:number,initialPositionNodeId?:string,baitId?:string):BanditJourney {
+  private banditJourney(teamId:string,banditId:string,index:number,destinationNodeId:string,departureMinute:number,baitId?:string):BanditJourney {
     const destination=this.state.map.nodes.find(node=>node.id===destinationNodeId);
     if (!destination) throw new Error("Unknown bait destination");
-    const outbound = initialPositionNodeId&&initialPositionNodeId!==destination.id
-      ? routeThrough(this.state.map,[this.state.campNodeId,initialPositionNodeId,destination.id])
-      : shortestRoute(this.state.map, this.state.campNodeId, destination.id);
+    const outbound = shortestRoute(this.state.map, this.state.campNodeId, destination.id);
     const inbound = shortestRoute(this.state.map, destination.id, this.state.campNodeId);
-    const elapsedToInitial=initialPositionNodeId?shortestRoute(this.state.map,this.state.campNodeId,initialPositionNodeId).distanceKm/this.speed("bandit")*60:0;
-    const effectiveDeparture=departureMinute-elapsedToInitial;
-    const segments = this.travelSegments(outbound.nodeIds, effectiveDeparture, this.speed("bandit"));
-    const arrival = segments.at(-1)?.endMinute ?? effectiveDeparture;
+    const segments = this.travelSegments(outbound.nodeIds, departureMinute, this.speed("bandit"));
+    const arrival = segments.at(-1)?.endMinute ?? departureMinute;
     segments.push({ fromNodeId: destination.id, toNodeId: destination.id, startMinute: arrival, endMinute: arrival + this.state.config.banditPauseMinutes, mode: "pause" });
     segments.push(...this.travelSegments(inbound.nodeIds, arrival + this.state.config.banditPauseMinutes, this.speed("bandit")));
     const journey: BanditJourney = {
       teamId,banditId,index,destinationNodeId:destination.id,
       routeNodeIds: [...outbound.nodeIds, ...inbound.nodeIds.slice(1)], segments,
-      startsAtMinute: effectiveDeparture, endsAtMinute: segments.at(-1)?.endMinute ?? effectiveDeparture,
+      startsAtMinute: departureMinute, endsAtMinute: segments.at(-1)?.endMinute ?? departureMinute,
     };
     if (baitId) journey.baitId=baitId;
     return journey;
@@ -665,7 +593,7 @@ export class MatchEngine {
       const scheduled=journeys[0]!;
       const sameTeamBaits=baits.filter(candidate=>candidate.teamId===scheduled.teamId);
       const selectedBait=sameTeamBaits[this.integerBetween(`bait:${scheduled.teamId}:${scheduled.banditId}:${scheduled.index}`,0,sameTeamBaits.length-1)]!;
-      const journey=this.banditJourney(scheduled.teamId,scheduled.banditId,scheduled.index,selectedBait.nodeId,scheduled.startsAtMinute,undefined,selectedBait.id);
+      const journey=this.banditJourney(scheduled.teamId,scheduled.banditId,scheduled.index,selectedBait.nodeId,scheduled.startsAtMinute,selectedBait.id);
       await this.commit("bait.assigned",{baitId:selectedBait.id,journey:compactBanditJourney(journey)});
     }
   }
@@ -738,11 +666,21 @@ export class MatchEngine {
   }
   private team(teamId: string) { const team = this.state.teams.find((candidate) => candidate.id === teamId); if (!team) throw new Error("Unknown team"); return team; }
   private stationFor(stationId: string, teamId: string) { const station = this.state.stations.find((candidate) => candidate.id === stationId && candidate.teamId === teamId); if (!station) throw new Error("Unknown station"); return station; }
-  private availableUnit(teamId: string, unitId: string, type: UnitType) {
+  private missionOrigin(teamId:string,stationId:string):Station {
     this.requireRunning();
-    const unit = this.state.units.find((candidate) => candidate.id === unitId && candidate.teamId === teamId && candidate.type === type);
-    if (!unit || unit.status !== "available") throw new Error("Unit is not available");
-    return { unit, station: this.stationFor(unit.stationId, teamId) };
+    return this.stationFor(stationId,teamId);
+  }
+  private requireMissionTargetsWithinDeployment(station:Station,targetNodeIds:string[]):void {
+    const distances=shortestDistances(this.state.map,station.nodeId);
+    const limit=station.kind==="base"?this.state.config.baseDeploymentKm:this.state.config.outpostDeploymentKm;
+    if (targetNodeIds.some(nodeId=>(distances.get(nodeId)??Infinity)>limit)) throw new Error("Mission target is beyond deployment range");
+  }
+  private constructionOrigin(teamId:string,stationId:string,targetNodeId:string):Station {
+    const station=this.missionOrigin(teamId,stationId);
+    const route=shortestRoute(this.state.map,station.nodeId,targetNodeId);
+    const limit=station.kind==="base"?this.state.config.baseDeploymentKm:this.state.config.outpostDeploymentKm;
+    if (route.distanceKm>limit) throw new Error("Construction target is beyond deployment range");
+    return station;
   }
   private requireRunning() { this.requirePhase("running"); }
   private requirePhase(phase: MatchState["phase"]) { if (this.state.phase !== phase) throw new Error(`Expected match phase ${phase}`); }

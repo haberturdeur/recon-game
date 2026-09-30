@@ -6,10 +6,9 @@ button shows the current and next stat, its price, and the matching resource
 currently on the card. Unaffordable and maximum-level upgrades are greyed out.
 
 Each press raises one stat byte by one point, up to 255. Every upgrade costs the
-card's full per-resource carrying capacity, which is its current Strength value.
-For example, a card with Strength 5 must pay 5 of the resource assigned to the
-selected stat. A zero-Strength card cannot be enchanted because it cannot make
-a resource payment:
+selected stat's current level, independent of Strength and the other stats. For
+example, upgrading Agility from 5 to 6 costs 5 hides. A level-zero stat cannot
+be upgraded because zero is not a valid payment:
 
 | Upgrade | Paid with |
 |---|---|

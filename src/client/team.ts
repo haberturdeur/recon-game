@@ -1,4 +1,4 @@
-import { api, enableMapNavigation, highlightMapRoute, mapAttributionHtml, mapById, mapSvg, missionTypeCs, phaseCs, routesSvg, storyTime, syncMissionRouteList, unitStatusCs, unitTypeCs, type MapRoute, type OrganizerContext, type TeamPayload, type TeamWirePayload } from "./shared.js";
+import { api, enableMapNavigation, highlightMapRoute, mapAttributionHtml, mapById, mapSvg, missionTypeCs, phaseCs, routesSvg, storyTime, syncMissionRouteList, type MapRoute, type OrganizerContext, type TeamPayload, type TeamWirePayload } from "./shared.js";
 import { createRequestId } from "./request-id.js";
 import type { Mission, ResourceCost, TeamView } from "../domain/types.js";
 
@@ -73,17 +73,14 @@ app.innerHTML = `<div class="team-shell">
 <div id="error" class="error admin-error" role="alert" aria-live="polite"></div>
 <aside id="team-order-sidebar" class="admin-sidebar admin-play-sidebar team-sidebar" aria-label="Rozkazy týmu">
 <details class="admin-panel" open><summary>Cíl rozkazu — <strong id="selected-node">nic</strong></summary><div class="admin-panel-content"><p class="muted team-map-help">Klepnutím vyberte nejbližší bod cesty. Kolečkem nebo gestem mapu přibližte, tažením posuňte.</p></div></details>
-<details class="admin-panel" open><summary>Průzkumník</summary><div class="admin-panel-content team-order-card"><label>Jednotka<select id="scout-unit"></select></label><label>Doba na místě (minut)<input id="scout-stay" type="number" min="0" value="60"></label><button id="send-scout">Zobrazit a potvrdit rozkaz</button></div></details>
-<details class="admin-panel"><summary>Patrola</summary><div class="admin-panel-content team-order-card"><label>Jednotka<select id="patrol-unit"></select></label><p>Body: <span id="patrol-waypoints">žádné</span></p><div class="actions"><button class="secondary" id="add-waypoint">Přidat vybraný bod</button><button id="send-patrol">Zobrazit a potvrdit rozkaz</button></div></div></details>
-<details class="admin-panel"><summary>Stavba strážní věže</summary><div class="admin-panel-content team-order-card"><label>Stavební četa<select id="builder-unit"></select></label><button id="send-builder">Zobrazit a potvrdit rozkaz</button></div></details>
-<details class="admin-panel"><summary>Stavba návnady</summary><div class="admin-panel-content team-order-card"><p class="muted">Aktivní návnada přesměruje nejbližšího dosud nevypraveného banditu a poté se spotřebuje.</p><label>Stavební četa<select id="bait-builder-unit"></select></label><button id="send-bait">Zobrazit a potvrdit rozkaz</button></div></details>
-<details class="admin-panel"><summary>Přesun jednotky</summary><div class="admin-panel-content team-order-card"><label>Jednotka<select id="transfer-unit"></select></label><label>Cílová základna<select id="transfer-station"></select></label><button id="send-transfer">Zobrazit a potvrdit rozkaz</button></div></details>
-<details class="admin-panel"><summary>Nábor</summary><div class="admin-panel-content team-order-card"><label>Typ<select id="recruit-type"><option value="scout">Průzkumník</option><option value="patrol">Patrola</option><option value="builder">Stavební četa</option></select></label><label>Úroveň<select id="recruit-tier"><option value="basic">Základní</option><option value="advanced">Pokročilá</option></select></label><button id="recruit">Zahájit nábor</button></div></details>
+<details class="admin-panel" open><summary>Průzkumník</summary><div class="admin-panel-content team-order-card"><label>Výchozí stanoviště<select id="scout-station"></select></label><label>Doba na místě (minut)<input id="scout-stay" type="number" min="0" value="60"></label><button id="send-scout">Zobrazit a potvrdit rozkaz</button></div></details>
+<details class="admin-panel"><summary>Patrola</summary><div class="admin-panel-content team-order-card"><label>Výchozí stanoviště<select id="patrol-station"></select></label><p>Body: <span id="patrol-waypoints">žádné</span></p><div class="actions"><button class="secondary" id="add-waypoint">Přidat vybraný bod</button><button id="send-patrol">Zobrazit a potvrdit rozkaz</button></div></div></details>
+<details class="admin-panel"><summary>Postavit strážní věž</summary><div class="admin-panel-content team-order-card"><p class="muted">Stavba proběhne okamžitě.</p><label>Výchozí stanoviště<select id="construction-station"></select></label><button id="send-construction">Zobrazit a potvrdit stavbu</button></div></details>
+<details class="admin-panel"><summary>Postavit návnadu</summary><div class="admin-panel-content team-order-card"><p class="muted">Návnada vznikne okamžitě, přesměruje dosud nevypraveného banditu a poté se spotřebuje.</p><label>Výchozí stanoviště<select id="bait-station"></select></label><button id="send-bait">Zobrazit a potvrdit stavbu</button></div></details>
 </aside>
 <aside id="team-status-sidebar" class="admin-sidebar admin-setup-sidebar team-sidebar" aria-label="Stav týmu a hlášení">
 <details class="admin-panel" open><summary>Společný sklad</summary><div class="admin-panel-content"><div id="resource-storage" class="metrics"></div></div></details>
 <details class="admin-panel" open><summary>Trasy aktivních jednotek</summary><div class="admin-panel-content"><div id="missions" class="mission-route-list"></div></div></details>
-<details class="admin-panel" open><summary>Jednotky</summary><div class="admin-panel-content"><div class="team-table-wrap"><table><thead><tr><th>Jednotka</th><th>Typ</th><th>Stav</th><th>Stanoviště</th></tr></thead><tbody id="units"></tbody></table></div></div></details>
 <details class="admin-panel"><summary>Návnady</summary><div class="admin-panel-content"><div id="baits" class="team-baits"></div></div></details>
 <details class="admin-panel" open><summary>Hlášení</summary><div class="admin-panel-content"><div id="reports"></div></div></details>
 </aside>
@@ -213,36 +210,25 @@ function patch(payload: TeamPayload) {
   document.querySelector<HTMLElement>("#map-attribution")!.innerHTML=mapAttributionHtml(state.map);
   renderTeamMissionList(state);
 
-  const available = state.units.filter(unit=>unit.status==="available");
-  const unitOptions = (type?: string) => available.filter(unit=>!type||unit.type===type).map(unit=>({value:unit.id,label:`${unit.id} (${unit.tierId})`}));
-  syncOptions("scout-unit",unitOptions("scout"));
-  syncOptions("patrol-unit",unitOptions("patrol"));
-  syncOptions("builder-unit",unitOptions("builder"));
-  syncOptions("bait-builder-unit",unitOptions("builder"));
-  syncOptions("transfer-unit",unitOptions());
-  syncOptions("transfer-station",state.stations.map(station=>({value:station.id,label:station.id})));
+  const stationOptions=state.stations.map(station=>({value:station.id,label:`${station.kind==="base"?"Hlavní základna":"Strážní věž"} — ${station.nodeId}`}));
+  for (const id of ["scout-station","patrol-station","construction-station","bait-station"]) syncOptions(id,stationOptions);
 
   const ordersEnabled = state.phase === "running" && !submittingOrder;
   const phaseHint = state.phase !== "running" ? "Rozkazy lze zadávat pouze během spuštěné hry." : submittingOrder ? "Zpracovává se předchozí rozkaz." : "";
-  document.querySelectorAll<HTMLButtonElement>("#send-scout,#send-patrol,#send-builder,#send-bait,#send-transfer,#recruit").forEach(button=>button.title=phaseHint);
-  document.querySelector<HTMLButtonElement>("#send-scout")!.disabled = !ordersEnabled || !selectedNode || available.every(unit=>unit.type!=="scout");
+  document.querySelectorAll<HTMLButtonElement>("#send-scout,#send-patrol,#send-construction,#send-bait").forEach(button=>button.title=phaseHint);
+  document.querySelector<HTMLButtonElement>("#send-scout")!.disabled = !ordersEnabled || !selectedNode || stationOptions.length===0;
   document.querySelector<HTMLButtonElement>("#add-waypoint")!.disabled = submittingOrder || !selectedNode;
-  document.querySelector<HTMLButtonElement>("#send-patrol")!.disabled = !ordersEnabled || patrolWaypoints.length===0 || available.every(unit=>unit.type!=="patrol");
-  document.querySelector<HTMLButtonElement>("#send-builder")!.disabled = !ordersEnabled || !selectedNode || available.every(unit=>unit.type!=="builder");
-  document.querySelector<HTMLButtonElement>("#send-bait")!.disabled = !ordersEnabled || !selectedNode || available.every(unit=>unit.type!=="builder");
-  document.querySelector<HTMLButtonElement>("#send-transfer")!.disabled = !ordersEnabled || available.length===0 || state.stations.length===0;
-  document.querySelector<HTMLButtonElement>("#recruit")!.disabled = !ordersEnabled;
+  document.querySelector<HTMLButtonElement>("#send-patrol")!.disabled = !ordersEnabled || patrolWaypoints.length===0 || stationOptions.length===0;
+  document.querySelector<HTMLButtonElement>("#send-construction")!.disabled = !ordersEnabled || !selectedNode || stationOptions.length===0;
+  document.querySelector<HTMLButtonElement>("#send-bait")!.disabled = !ordersEnabled || !selectedNode || stationOptions.length===0;
   const quickButtons=Object.fromEntries([...quickMenu.querySelectorAll<HTMLButtonElement>("[data-quick-action]")].map(button=>[button.dataset.quickAction!,button]));
-  quickButtons.scout!.disabled=!ordersEnabled||available.every(unit=>unit.type!=="scout");
-  quickButtons.patrol!.disabled=!ordersEnabled||available.every(unit=>unit.type!=="patrol");
-  quickButtons.construction!.disabled=!ordersEnabled||available.every(unit=>unit.type!=="builder");
-  quickButtons.bait!.disabled=!ordersEnabled||available.every(unit=>unit.type!=="builder");
+  quickButtons.scout!.disabled=!ordersEnabled||stationOptions.length===0;
+  quickButtons.patrol!.disabled=!ordersEnabled||stationOptions.length===0;
+  quickButtons.construction!.disabled=!ordersEnabled||stationOptions.length===0;
+  quickButtons.bait!.disabled=!ordersEnabled||stationOptions.length===0;
   for (const button of Object.values(quickButtons)) button.title=button.disabled?phaseHint||"Není dostupná potřebná jednotka.":"";
 
-  const unitsHtml = state.units.map(unit=>`<tr><td data-label="Jednotka">${unit.id}</td><td data-label="Typ">${unitTypeCs(unit.type)}</td><td data-label="Stav">${unitStatusCs(unit.status)}</td><td data-label="Stanoviště">${unit.stationId}</td></tr>`).join("");
   document.querySelector("#baits")!.innerHTML=state.baits.length?state.baits.map(bait=>`<p><strong>${bait.status==="active"?"Aktivní":"Spotřebovaná"}</strong> · ${bait.nodeId}</p>`).join(""):`<p class="muted">Žádné návnady.</p>`;
-  const unitsBody = document.querySelector<HTMLTableSectionElement>("#units")!;
-  if (unitsBody.innerHTML !== unitsHtml) unitsBody.innerHTML = unitsHtml;
   const reportsHtml = state.reports.slice().reverse().map(report=>`<article class="report ${report.status}"><h3>${report.titleCs}</h3><p>${report.bodyCs}</p><div class="actions">${report.status==="new"?`<button data-report-read="${report.id}">Přečteno organizátorem</button>`:""}${report.status!=="delivered"?`<button data-report-delivered="${report.id}">Slovně předáno týmu</button>`:`<span class="status">Předáno</span>`}</div></article>`).join("") || `<p class="muted">Žádná hlášení.</p>`;
   const reports = document.querySelector<HTMLDivElement>("#reports")!;
   if (reports.innerHTML !== reportsHtml) reports.innerHTML = reportsHtml;
@@ -271,26 +257,18 @@ document.querySelector("#team-map")!.addEventListener("click", event => {
 quickMenu.addEventListener("click",event=>{
   const button=(event.target as Element).closest<HTMLButtonElement>("[data-quick-action]");
   if (!button||button.disabled||!last||!selectedNode) return;
-  const available=last.state.units.filter(unit=>unit.status==="available");
-  const firstUnit=(type:"scout"|"patrol"|"builder")=>available.find(unit=>unit.type===type)?.id;
   const action=button.dataset.quickAction;
   if (action==="patrol") {
-    const unitId=firstUnit("patrol");
-    if (!unitId) return;
     patrolWaypoints.push(selectedNode);
-    const select=document.querySelector<HTMLSelectElement>("#patrol-unit")!;
-    select.value=unitId;
     closeQuickMenu();
     patch(last);
     return;
   }
-  const unitId=firstUnit(action==="scout"?"scout":"builder");
-  if (!unitId) return;
   const targetNodeId=selectedNode;
   closeQuickMenu();
-  if (action==="scout") void quoteAndOrder({action:"scout",unitId,destinationNodeId:targetNodeId,stayMinutes:Number((document.querySelector<HTMLInputElement>("#scout-stay")!).value)});
-  if (action==="construction") void quoteAndOrder({action:"construction",unitId,targetNodeId});
-  if (action==="bait") void quoteAndOrder({action:"bait",unitId,targetNodeId});
+  if (action==="scout") void quoteAndOrder({action:"scout",originStationId:(document.querySelector<HTMLSelectElement>("#scout-station")!).value,destinationNodeId:targetNodeId,stayMinutes:Number((document.querySelector<HTMLInputElement>("#scout-stay")!).value)});
+  if (action==="construction") void quoteAndOrder({action:"construction",originStationId:(document.querySelector<HTMLSelectElement>("#construction-station")!).value,targetNodeId});
+  if (action==="bait") void quoteAndOrder({action:"bait",originStationId:(document.querySelector<HTMLSelectElement>("#bait-station")!).value,targetNodeId});
 });
 document.addEventListener("pointerdown",event=>{if (!(event.target as Element).closest("#team-quick-menu")) closeQuickMenu();});
 document.addEventListener("keydown",event=>{if(event.key==="Escape") closeQuickMenu();});
@@ -301,12 +279,10 @@ document.querySelector("#reports")!.addEventListener("click", event => {
   if (button?.dataset.reportDelivered) void order({action:"reportStatus",reportId:button.dataset.reportDelivered,status:"delivered"});
 });
 document.querySelector("#add-waypoint")!.addEventListener("click",()=>{if(selectedNode){patrolWaypoints.push(selectedNode);if(last)patch(last);}});
-document.querySelector("#send-scout")!.addEventListener("click",()=>void quoteAndOrder({action:"scout",unitId:(document.querySelector<HTMLSelectElement>("#scout-unit")!).value,destinationNodeId:selectedNode,stayMinutes:Number((document.querySelector<HTMLInputElement>("#scout-stay")!).value)}));
-document.querySelector("#send-patrol")!.addEventListener("click",()=>void quoteAndOrder({action:"patrol",unitId:(document.querySelector<HTMLSelectElement>("#patrol-unit")!).value,waypointNodeIds:[...patrolWaypoints]}));
-document.querySelector("#send-builder")!.addEventListener("click",()=>void quoteAndOrder({action:"construction",unitId:(document.querySelector<HTMLSelectElement>("#builder-unit")!).value,targetNodeId:selectedNode}));
-document.querySelector("#send-bait")!.addEventListener("click",()=>void quoteAndOrder({action:"bait",unitId:(document.querySelector<HTMLSelectElement>("#bait-builder-unit")!).value,targetNodeId:selectedNode}));
-document.querySelector("#send-transfer")!.addEventListener("click",()=>void quoteAndOrder({action:"transfer",unitId:(document.querySelector<HTMLSelectElement>("#transfer-unit")!).value,destinationStationId:(document.querySelector<HTMLSelectElement>("#transfer-station")!).value}));
-document.querySelector("#recruit")!.addEventListener("click",()=>void order({action:"recruit",type:(document.querySelector<HTMLSelectElement>("#recruit-type")!).value,tierId:(document.querySelector<HTMLSelectElement>("#recruit-tier")!).value}));
+document.querySelector("#send-scout")!.addEventListener("click",()=>void quoteAndOrder({action:"scout",originStationId:(document.querySelector<HTMLSelectElement>("#scout-station")!).value,destinationNodeId:selectedNode,stayMinutes:Number((document.querySelector<HTMLInputElement>("#scout-stay")!).value)}));
+document.querySelector("#send-patrol")!.addEventListener("click",()=>void quoteAndOrder({action:"patrol",originStationId:(document.querySelector<HTMLSelectElement>("#patrol-station")!).value,waypointNodeIds:[...patrolWaypoints]}));
+document.querySelector("#send-construction")!.addEventListener("click",()=>void quoteAndOrder({action:"construction",originStationId:(document.querySelector<HTMLSelectElement>("#construction-station")!).value,targetNodeId:selectedNode}));
+document.querySelector("#send-bait")!.addEventListener("click",()=>void quoteAndOrder({action:"bait",originStationId:(document.querySelector<HTMLSelectElement>("#bait-station")!).value,targetNodeId:selectedNode}));
 
 function toggleTeamSidebar(button:HTMLButtonElement,sidebar:HTMLElement,otherButton:HTMLButtonElement,otherSidebar:HTMLElement) {
   sidebar.hidden=!sidebar.hidden;

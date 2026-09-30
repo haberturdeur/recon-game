@@ -103,7 +103,8 @@ test("a generated map starts a populated match",async()=>{
   const engine=await MatchEngine.create({id:"organic",seed:"engine",map,config,teams:exampleTeams(),campNodeId:map.defaultCampNodeId!},async()=>{});
   await engine.start();
   assert.equal(engine.state.bandits.length,defaultConfig.banditCount*engine.state.teams.length);
-  assert.ok(engine.state.bandits.every(journey=>journey.routeNodeIds.length>2));
+  assert.ok(engine.state.bandits.every(journey=>journey.routeNodeIds.length>1));
+  assert.ok(engine.state.bandits.every(journey=>journey.routeNodeIds[0]===journey.destinationNodeId&&journey.routeNodeIds.at(-1)===map.defaultCampNodeId));
 });
 
 test("zero POIs produce a terrain-only non-playable preview",()=>{

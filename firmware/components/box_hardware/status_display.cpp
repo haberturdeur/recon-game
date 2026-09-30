@@ -65,6 +65,8 @@ lv_obj_t *detail_value = nullptr;
 lv_obj_t *progress_bar = nullptr;
 lv_obj_t *progress_value = nullptr;
 lv_obj_t *activity_nodes[4]{};
+lv_obj_t *depo_resource_tiles[4]{};
+lv_obj_t *depo_resource_values[4]{};
 lv_obj_t *mine_stat_values[4]{};
 lv_obj_t *mine_resource_value = nullptr;
 lv_obj_t *mine_resource_secondary = nullptr;
@@ -315,6 +317,19 @@ void create_depo_symbol(lv_obj_t *hero) {
     }
 }
 
+void create_depo_resource_tile(lv_obj_t *parent, int index, const char *name, int x, int y) {
+    lv_obj_t *tile = block(parent, x, y, 139, 49, depo_background, 8);
+    depo_resource_tiles[index] = tile;
+    lv_obj_set_style_border_width(tile, 1, 0);
+    lv_obj_set_style_border_color(tile, depo_dim, 0);
+    lv_obj_t *name_label = label(tile, name, 8, 4, depo_muted);
+    lv_obj_set_width(name_label, 123);
+    depo_resource_values[index] = label(tile, "0", 8, 21, depo_accent);
+    lv_obj_set_width(depo_resource_values[index], 123);
+    lv_obj_set_style_text_font(depo_resource_values[index], &lv_font_montserrat_20, 0);
+    lv_obj_set_style_text_align(depo_resource_values[index], LV_TEXT_ALIGN_RIGHT, 0);
+}
+
 void create_mine_symbol(lv_obj_t *hero) {
     block(hero, 10, 17, 58, 70, LV_COLOR_MAKE(0x2d, 0x20, 0x12), 10);
 
@@ -419,7 +434,7 @@ void create_layout(lv_obj_t *screen, uint8_t reader_version, bool reader_online)
         lv_obj_set_style_text_letter_space(mine_resource_secondary, -1, 0);
         lv_obj_set_style_text_align(mine_resource_secondary, LV_TEXT_ALIGN_RIGHT, 0);
         lv_label_set_long_mode(mine_resource_secondary, LV_LABEL_LONG_CLIP);
-    } else {
+    } else if (initializer) {
         block(hero, 78, 13, 1, 90, dim);
         create_depo_symbol(hero);
         state_value = label(hero, "PRIPRAVENO", 94, 12, white);
@@ -436,21 +451,37 @@ void create_layout(lv_obj_t *screen, uint8_t reader_version, bool reader_online)
         uid_value = label(hero, "UID --", 175, 80, muted);
         lv_obj_set_width(uid_value, 105);
         lv_label_set_long_mode(uid_value, LV_LABEL_LONG_DOT);
+    } else {
+        create_depo_resource_tile(hero, 0, "ZASOBY", 6, 6);
+        create_depo_resource_tile(hero, 1, "STRIBRO", 151, 6);
+        create_depo_resource_tile(hero, 2, "KUZE", 6, 61);
+        create_depo_resource_tile(hero, 3, "DREVO", 151, 61);
+
+        state_value = label(screen, "PRIPRAVENO", 16, 175, white);
+        lv_obj_set_style_text_font(state_value, &lv_font_montserrat_20, 0);
+        lv_obj_set_width(state_value, 194);
+        lv_label_set_long_mode(state_value, LV_LABEL_LONG_DOT);
+        card_badge = badge(screen, 218, 174, 86, 24, warning);
+        center_label(card_badge, &card_label, "BEZ KARTY", warning);
+        detail_value = label(screen, "SPOUSTENI", 16, 199, muted);
+        lv_obj_set_width(detail_value, 240);
+        lv_label_set_long_mode(detail_value, LV_LABEL_LONG_DOT);
     }
 
-    label(screen, mine ? "TEZEBNI CYKLUS" : initializer ? "FORMATOVANI" : "PRENOS",
-          16, mine ? 202 : 180, muted);
+    if (active_role != DisplayRole::depo)
+        label(screen, mine ? "TEZEBNI CYKLUS" : initializer ? "FORMATOVANI" : "PRENOS",
+              16, mine ? 202 : 180, muted);
     if (mine) {
         mine_session_remaining = label(screen, "ZBYVA --:--", 151, 202, muted);
         lv_obj_set_width(mine_session_remaining, 106);
         lv_obj_set_style_text_align(mine_session_remaining, LV_TEXT_ALIGN_RIGHT, 0);
     }
-    progress_value = label(screen, "0%", 267, mine ? 202 : 180, accent);
+    progress_value = label(screen, "0%", 267, mine ? 202 : active_role == DisplayRole::depo ? 199 : 180, accent);
     lv_obj_set_width(progress_value, 37);
     lv_obj_set_style_text_align(progress_value, LV_TEXT_ALIGN_RIGHT, 0);
 
     progress_bar = lv_bar_create(screen);
-    lv_obj_set_pos(progress_bar, 16, mine ? 220 : 199);
+    lv_obj_set_pos(progress_bar, 16, mine ? 220 : active_role == DisplayRole::depo ? 220 : 199);
     lv_obj_set_size(progress_bar, 288, 11);
     lv_bar_set_range(progress_bar, 0, 100);
     lv_bar_set_value(progress_bar, 0, LV_ANIM_OFF);
@@ -460,8 +491,9 @@ void create_layout(lv_obj_t *screen, uint8_t reader_version, bool reader_online)
     lv_obj_set_style_bg_opa(progress_bar, LV_OPA_60, LV_PART_MAIN);
     lv_obj_set_style_bg_color(progress_bar, accent, LV_PART_INDICATOR);
 
-    if (!mine) label(screen, initializer ? "UID  >  FORMAT  >  HRAC" : "KARTA  >  PRENOS  >  SKLAD",
-                     16, 218, muted);
+    if (!mine && active_role != DisplayRole::depo)
+        label(screen, initializer ? "UID  >  FORMAT  >  HRAC" : "KARTA  >  PRENOS  >  SKLAD",
+              16, 218, muted);
 }
 }  // namespace
 
@@ -594,6 +626,23 @@ void status_display_set_team(const char *team_id, uint32_t rgb) {
     lv_label_set_text_fmt(subtitle_value, "TYM %s", team_id);
     lv_obj_set_style_text_color(progress_value, accent, 0);
     lv_obj_set_style_bg_color(progress_bar, accent, LV_PART_INDICATOR);
+    for (size_t index = 0; index < 4; ++index) {
+        if (depo_resource_tiles[index]) lv_obj_set_style_border_color(depo_resource_tiles[index], accent, 0);
+        if (depo_resource_values[index]) lv_obj_set_style_text_color(depo_resource_values[index], accent, 0);
+    }
+}
+
+void status_display_set_depo_storage(const std::array<uint32_t, 4> &resources) {
+    if (!display || active_role != DisplayRole::depo) return;
+    for (size_t index = 0; index < resources.size(); ++index) {
+        if (depo_resource_values[index])
+            lv_label_set_text_fmt(depo_resource_values[index], "%lu",
+                                  static_cast<unsigned long>(resources[index]));
+    }
+}
+
+void set_notification_message_y(void *target, int32_t y) {
+    lv_obj_set_y(static_cast<lv_obj_t *>(target), y);
 }
 
 uint32_t status_display_show_notification(const char *title, const char *detail) {
@@ -609,33 +658,36 @@ uint32_t status_display_show_notification(const char *title, const char *detail)
     lv_obj_set_style_text_align(heading, LV_TEXT_ALIGN_CENTER, 0);
     lv_label_set_long_mode(heading, LV_LABEL_LONG_DOT);
     lv_obj_set_height(heading, 48);
-    lv_obj_t *message = label(notification_overlay, detail, 16, 68, white);
+    lv_obj_t *message_viewport = lv_obj_create(notification_overlay);
+    lv_obj_remove_style_all(message_viewport);
+    lv_obj_set_pos(message_viewport, 16, 68);
+    lv_obj_set_size(message_viewport, 272, 112);
+    lv_obj_clear_flag(message_viewport, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_t *message = label(message_viewport, detail, 0, 0, white);
     lv_obj_set_width(message, 272);
-    lv_obj_set_height(message, 112);
-    lv_label_set_long_mode(message, LV_LABEL_LONG_SCROLL);
+    lv_label_set_long_mode(message, LV_LABEL_LONG_WRAP);
     lv_obj_set_style_text_align(message, LV_TEXT_ALIGN_LEFT, 0);
-    size_t estimated_lines = 1;
-    size_t line_columns = 0;
-    for (const char *cursor = detail; *cursor; ++cursor) {
-        if (*cursor == '\n') {
-            ++estimated_lines;
-            line_columns = 0;
-        } else if (++line_columns >= 34) {
-            ++estimated_lines;
-            line_columns = 0;
-        }
-    }
-    constexpr size_t visible_lines = 7;
-    const uint32_t scroll_duration_ms = estimated_lines > visible_lines
-        ? static_cast<uint32_t>(estimated_lines - visible_lines) * 1'200
+    lv_obj_update_layout(message);
+    const int32_t overflow_px = std::max<int32_t>(0, lv_obj_get_height(message) - 112);
+    const uint32_t scroll_duration_ms = overflow_px > 0
+        ? std::max<uint32_t>(2'500, static_cast<uint32_t>(overflow_px) * 45)
         : 0;
-    if (scroll_duration_ms)
-        lv_obj_set_style_anim_duration(message, scroll_duration_ms, LV_PART_MAIN);
+    constexpr uint32_t scroll_delay_ms = 1'500;
+    if (scroll_duration_ms) {
+        lv_anim_t animation;
+        lv_anim_init(&animation);
+        lv_anim_set_var(&animation, message);
+        lv_anim_set_values(&animation, 0, -overflow_px);
+        lv_anim_set_duration(&animation, scroll_duration_ms);
+        lv_anim_set_delay(&animation, scroll_delay_ms);
+        lv_anim_set_exec_cb(&animation, set_notification_message_y);
+        lv_anim_start(&animation);
+    }
     lv_obj_t *footer = label(notification_overlay, "NOVE HLASENI", 16, 194, depo_muted);
     lv_obj_set_width(footer, 272);
     lv_obj_set_style_text_align(footer, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_move_foreground(notification_overlay);
-    return std::max(minimum_duration_ms, scroll_duration_ms + 2'000);
+    return std::max(minimum_duration_ms, scroll_delay_ms + scroll_duration_ms + 2'000);
 }
 
 void status_display_clear_notification() {

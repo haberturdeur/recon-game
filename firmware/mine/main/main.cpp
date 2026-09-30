@@ -384,21 +384,7 @@ extern "C" void app_main() {
                     static_cast<int64_t>(runtime.parameters.session_duration_ms) * 1'000;
                 update_session_remaining(runtime);
                 if (runtime.used_session_us >= session_duration_us) {
-                    if (runtime.committed_yields == 0) {
-                        const AwardResult result = award_resource(reader, active, now_us);
-                        if (result == AwardResult::io_error) {
-                            active.readable = false;
-                            active.next_refresh_us = now_us + card_refresh_us;
-                            show_write_error();
-                            recon::sound_failure();
-                        } else {
-                            if (result == AwardResult::full)
-                                recon::status_display_set_detail("KARTA JE PLNA");
-                            enter_recovery(active, now_us);
-                        }
-                    } else if (runtime.committed_yields > 0) {
-                        enter_recovery(active, now_us);
-                    }
+                    enter_recovery(active, now_us);
                 } else if (now_us >= active.next_tick_us) {
                     const bool success = recon::mining_roll(esp_random(), runtime.parameters.success_per_10000);
                     if (success) {

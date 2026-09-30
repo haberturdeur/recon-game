@@ -1,5 +1,5 @@
 import { MatchEngine, type CreateMatchInput } from "../domain/engine.js";
-import { MatchStore } from "../persistence/match-store.js";
+import { MatchStore, type StoredMapPreview, type StoredMatchSummary, type StoredRuntimeRegistry } from "../persistence/match-store.js";
 
 export class MatchRuntime {
   private timer: NodeJS.Timeout | undefined;
@@ -9,12 +9,12 @@ export class MatchRuntime {
   private ticksPerSecond = 1;
   private readonly listeners=new Set<()=>void>();
 
-  private constructor(readonly engine: MatchEngine, readonly store: MatchStore) {}
+  private constructor(private readonly dataDirectory:string, public engine: MatchEngine, public store: MatchStore, private runtimeRegistry:StoredRuntimeRegistry) {}
 
   static async create(dataDirectory: string, input: CreateMatchInput): Promise<MatchRuntime> {
     const store = new MatchStore(dataDirectory, input.id);
     const engine = await MatchEngine.create(input, (event) => store.append(event));
-    const runtime = new MatchRuntime(engine, store);
+    const runtime = new MatchRuntime(dataDirectory,engine,store,await MatchStore.readRuntimeRegistry(dataDirectory));
     await runtime.snapshot();
     return runtime;
   }
@@ -23,7 +23,7 @@ export class MatchRuntime {
     const store = new MatchStore(dataDirectory, matchId);
     const loaded = await store.load();
     const engine = MatchEngine.recover(loaded.state, (event) => store.append(event), loaded.lastSequence);
-    const runtime = new MatchRuntime(engine, store);
+    const runtime = new MatchRuntime(dataDirectory,engine,store,await MatchStore.readRuntimeRegistry(dataDirectory));
     runtime.lastSnapshotSequence = loaded.lastSequence;
     if (engine.state.phase === "running") await engine.pause();
     await runtime.snapshot();
@@ -51,6 +51,51 @@ export class MatchRuntime {
     this.ticksPerSecond = value;
     if (wasRunning) this.startClock();
     this.notify();
+  }
+
+  async listMatches():Promise<StoredMatchSummary[]> {
+    const matches=await MatchStore.list(this.dataDirectory);
+    const active=matches.find(match=>match.id===this.engine.state.id);
+    const current:StoredMatchSummary={
+      id:this.engine.state.id,mapName:this.engine.state.map.name,phase:this.engine.state.phase,simMinute:this.engine.state.simMinute,
+      createdAt:active?.createdAt??new Date().toISOString(),
+      updatedAt:active?.updatedAt??new Date().toISOString(),
+    };
+    return [current,...matches.filter(match=>match.id!==current.id)];
+  }
+
+  transitionResult(requestId:string):string|undefined {
+    return Object.hasOwn(this.runtimeRegistry.transitions,requestId)?this.runtimeRegistry.transitions[requestId]:undefined;
+  }
+
+  async activate():Promise<void> {
+    await this.persistRuntimeSelection(this.engine.state.id);
+  }
+
+  async switchTo(matchId:string,requestId:string):Promise<string> {
+    const sourceMatchId=this.engine.state.id;
+    return this.runTransition(async()=>{
+      const previous=this.transitionResult(requestId);
+      if (previous) return previous;
+      if (this.engine.state.id!==sourceMatchId) throw new Error("Active match changed during transition");
+      if (sourceMatchId===matchId) { await this.persistRuntimeSelection(matchId,requestId); return matchId; }
+      const replacement=await MatchRuntime.load(this.dataDirectory,matchId);
+      await this.adopt(replacement,requestId);
+      return matchId;
+    });
+  }
+
+  async createAndSwitch(input:CreateMatchInput,requestId:string,start:boolean,preview?:StoredMapPreview,sourceMatchId=this.engine.state.id):Promise<string> {
+    return this.runTransition(async()=>{
+      const previous=this.transitionResult(requestId);
+      if (previous) return previous;
+      if (this.engine.state.id!==sourceMatchId) throw new Error("Active match changed during transition");
+      const replacement=await MatchRuntime.create(this.dataDirectory,{...input,idempotencyKey:requestId});
+      if (preview) await replacement.store.writeMapPreview(preview);
+      if (start) await replacement.execute(engine=>engine.start());
+      await this.adopt(replacement,requestId);
+      return input.id;
+    });
   }
 
   subscribe(listener:()=>void):()=>void {
@@ -84,13 +129,42 @@ export class MatchRuntime {
     await this.snapshot();
   }
 
-  private async enqueue(operation: () => Promise<void>): Promise<void> {
-    const next=this.queue.then(async()=>{await operation();this.notify();});
+  private async enqueue<T>(operation: () => Promise<T>): Promise<T> {
+    let result!:T;
+    const next=this.queue.then(async()=>{result=await operation();this.notify();});
     this.queue = next.catch(() => undefined);
-    return next;
+    await next;
+    return result;
   }
 
-  private notify():void { for (const listener of this.listeners) listener(); }
+  private async runTransition<T>(operation:()=>Promise<T>):Promise<T> {
+    const restartClock=this.timer!==undefined;
+    this.stopClock();
+    try { return await this.enqueue(operation); }
+    finally { if (restartClock&&!this.closing) this.startClock(); }
+  }
+
+  private async adopt(replacement:MatchRuntime,requestId:string):Promise<void> {
+    if (this.engine.state.phase==="running") await this.engine.pause();
+    await this.snapshot();
+    await this.persistRuntimeSelection(replacement.engine.state.id,requestId);
+    this.engine=replacement.engine;
+    this.store=replacement.store;
+    this.lastSnapshotSequence=replacement.lastSnapshotSequence;
+  }
+
+  private async persistRuntimeSelection(matchId:string,requestId?:string):Promise<void> {
+    const transitions={...this.runtimeRegistry.transitions,...(requestId?{[requestId]:matchId}:{})};
+    const registry:StoredRuntimeRegistry={schemaVersion:1,activeMatchId:matchId,transitions};
+    await MatchStore.writeRuntimeRegistry(this.dataDirectory,registry);
+    this.runtimeRegistry=registry;
+  }
+
+  private notify():void {
+    for (const listener of this.listeners) {
+      try { listener(); } catch { /* One stale client must not block a match switch. */ }
+    }
+  }
 
   private async snapshotIfNeeded(): Promise<void> {
     if (this.engine.lastSequence - this.lastSnapshotSequence >= 25) await this.snapshot();

@@ -1,9 +1,11 @@
 #include "box_hardware/mining_rules.hpp"
 
+#include <algorithm>
+
 namespace recon {
 namespace {
-uint32_t scaled_bonus(uint32_t range, uint8_t stat) {
-    return (range * stat + 127) / 255;
+uint32_t upgrade_levels(uint8_t stat) {
+    return stat > 0 ? static_cast<uint32_t>(stat - 1) : 0;
 }
 }  // namespace
 
@@ -17,11 +19,14 @@ MiningStats mining_stats(const std::array<uint8_t, 4> &slots) {
 }
 
 MiningParameters mining_parameters(const MiningStats &stats) {
+    const uint32_t intelligence_levels = upgrade_levels(stats.intelligence);
+    const uint32_t agility_levels = upgrade_levels(stats.agility);
+    const uint32_t luck_levels = upgrade_levels(stats.luck);
     return {
-        .tick_interval_ms = 8'000,
-        .session_duration_ms = 30'000 + scaled_bonus(90'000, stats.agility),
-        .recovery_duration_ms = 120'000 - scaled_bonus(90'000, stats.agility),
-        .success_per_10000 = static_cast<uint16_t>(2'000 + scaled_bonus(6'000, stats.luck)),
+        .tick_interval_ms = std::max<uint32_t>(1'000, 3'000 - std::min<uint32_t>(2'000, 1'000 * intelligence_levels)),
+        .session_duration_ms = std::min<uint32_t>(120'000, 60'000 + 15'000 * agility_levels),
+        .recovery_duration_ms = std::max<uint32_t>(0, 30'000 - std::min<uint32_t>(30'000, 5'000 * agility_levels)),
+        .success_per_10000 = static_cast<uint16_t>(std::min<uint32_t>(10'000, 8'000 + 500 * luck_levels)),
         .carry_capacity = stats.strength,
     };
 }

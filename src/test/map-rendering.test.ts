@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { detectionCurveSvg, gridColumnName, mapSvg, missionProgress, missionRouteTooltipCs, realSecondsCs, stationsSvg } from "../client/shared.js";
+import { detectionCurveSvg, gridColumnName, mapSvg, missionProgress, missionRouteTooltipCs, printDetectionLegendSvg, realSecondsCs, stationsSvg } from "../client/shared.js";
 import { baseRoundTripKm } from "../domain/map-config.js";
 import { mapGridLayout } from "../domain/graph.js";
 import { MatchEngine } from "../domain/engine.js";
@@ -15,9 +15,9 @@ test("omniscient map renders active mission units at interpolated positions", as
     teams: exampleTeams(),
     campNodeId: "E2",
   }, async () => undefined);
-  await engine.syncResourceChest("modra","depo_modra",1,{provisions:255,silver:0,hide:0,lumber:0});
+  await engine.syncResourceChest("modra","depo_modra",1,{provisions:255,silver:255,hide:0,lumber:0});
   await engine.start();
-  const mission=await engine.dispatchScout("modra", "scout-modra-1", "N1", 0);
+  const mission=await engine.dispatchScout("modra","base-modra","N1",0);
   await engine.tick((mission.endsAtMinute-engine.state.simMinute)/4);
 
   const svg = mapSvg({
@@ -110,6 +110,17 @@ test("detection curves render probability alpha at true map distances",()=>{
   assert.match(svg,/offset="50%"[^>]*stop-opacity="0.152"/);
   assert.match(svg,/class="detection-boundary"[^>]*r="10"/);
   assert.match(svg,/20 km — 0 % za hodinu/);
+});
+
+test("print legend renders configured detection circles in map kilometres",()=>{
+  const svg=printDetectionLegendSvg(syntheticMap,defaultConfig.defaultDetectionCurves);
+  assert.match(svg,/data-print-detection-legend/);
+  assert.match(svg,/Dosah pozorování — měřítko mapy/);
+  assert.match(svg,/print-detection-outpost[^>]*r="55"/);
+  assert.match(svg,/print-detection-base[^>]*r="20"/);
+  assert.match(svg,/print-detection-scout[^>]*r="12"/);
+  assert.match(svg,/print-detection-patrol[^>]*r="5"/);
+  assert.match(svg,/Strážní věž: 55 km/);
 });
 
 test("base round-trip estimate reaches the furthest routed point and returns",()=>{

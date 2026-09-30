@@ -8,6 +8,13 @@ export function compactBanditJourney(journey:BanditJourney):CompactBanditJourney
   return compact;
 }
 
+export function banditTravelCondition(journey:BanditJourney,minute:number):"fresh"|"weary"|undefined {
+  const segmentIndex=journey.segments.findIndex(segment=>minute>=segment.startMinute&&minute<=segment.endMinute);
+  const pauseIndex=journey.segments.findIndex(segment=>segment.mode==="pause");
+  if (segmentIndex<0||pauseIndex<0||journey.segments[segmentIndex]?.mode!=="travel") return undefined;
+  return segmentIndex<pauseIndex?"fresh":"weary";
+}
+
 export function expandBanditJourney(
   journey:CompactBanditJourney,
   map:RoadMap,

@@ -8,18 +8,19 @@ Recon Game is a competitive, non-adversarial reconnaissance game for two to
 eight teams. All teams operate in the same simulated world but cannot see,
 block, attack, or otherwise affect one another. They share no intelligence.
 
-Players do not interact with the software or move through the real world. They
-use an unlabeled, printed field map, discuss strategy, point to desired
-locations, and manually mark reports. One organizer per team operates a private
-phone interface and communicates generated Czech reports verbally. A game
-master operates an omniscient admin interface.
+Players use physical cards and offline mining, DEPO, Enchanter, and initializer
+boxes alongside an unlabeled printed field map. They discuss strategy, point to
+desired locations, and manually mark reports. One organizer per team enters
+orders in a private phone interface; the team's DEPO displays generated Czech
+sighting reports directly. A game master operates an omniscient admin interface.
 
 The objective is to discover a hidden bandit camp on the road network. The
 system records each team's earliest discovery time and assigns ranks, but the
 match continues until the game master ends it. Exact ties share a rank.
 
-Resource inventories and payment are outside this system. The system does quote
-travel in integer `travel_cost` units and tracks finite personnel.
+Physical DEPO chests are authoritative for resource inventories and payment;
+the server mirrors their balances, reserves accepted costs, and requests only
+withdrawals. Mobile units are single-use purchases.
 
 ## 2. Experience and timing
 
@@ -54,7 +55,7 @@ An organizer opens `/game/<team_color>` on a phone over the controlled LAN. No
 authentication or PIN is required. The organizer can:
 
 - enter and confirm orders for that team;
-- manage recruitment and unit stationing;
+- choose mission origins;
 - see that team's known outposts, locked mission routes, departure times, and
   expected return times;
 - receive private reports in an inbox;
@@ -77,7 +78,7 @@ The unauthenticated `/admin` interface is omniscient. It can:
 - inspect the final omniscient replay.
 
 Emergency controls may cancel missions, reposition or rebuild units, add or
-remove bandits, complete recruitment, change locked settings, and inject a
+remove bandits, change locked settings, and inject a
 Czech organizer report. Corrections append compensating events; persisted
 history is never rewritten.
 
@@ -167,7 +168,7 @@ only the probability of detecting bandits.
 
 ### Central base
 
-The central base is each team's initial station and recruitment location. It:
+The central base is each team's initial station. It:
 
 - has a configurable construction deployment limit measured by road distance;
 - continuously detects bandits like an outpost;
@@ -186,37 +187,24 @@ outpost:
 - continuously attempts to detect passing bandits;
 - reports successful sightings immediately;
 - guarantees camp discovery within its configured search radius;
-- stations reusable units and serves as their mission origin;
+- serves as an origin for newly dispatched single-use units;
 - extends construction reach by its configured road-distance deployment limit.
 
-Outposts have no tiers in version one.
+### Single-use units
 
-### Reusable units
-
-Each team has configurable finite counts of:
-
-- scouts;
-- patrols;
-- construction parties;
-- any other recruitable logistical personnel explicitly added by configuration.
-
-A unit has a type, optional tier, team, status, and station. It is unavailable
-from dispatch until its locked mission completes. Units may transfer between
-friendly bases by traveling the road network. Newly recruited units appear at
-the central base after a configurable simulated recruitment delay.
-
-Recruitment consumes the configured amount of silver when it starts. Patrols
-and scouts support basic and advanced tiers selected directly in the recruitment
-order. Builders remain standard.
+Scouts and patrols are bought as part of each mission order. The player chooses
+a friendly base or outpost and a destination or route. Confirming
+the order atomically pays the unit's full silver price plus its travel
+provisions. The unit starts at the selected station immediately and is removed
+when it returns; there is no roster, recruitment queue, reuse, or transfer.
 
 Only stationary scouts at their destination, patrols, and active static
 structures perform detection.
-Construction parties and transferring units never find the camp or spot
-bandits.
 
 ## 6. Orders and missions
 
-All orders receive a route, ETA, and `travel_cost` quote before confirmation.
+All mobile orders receive a route, ETA, unit-price, and `travel_cost` quote
+before confirmation. Building orders receive an immediate construction quote.
 The confirmation screen shows the snapped road positions, full planned route,
 origin, mission duration, expected completion/return, and cost. Once confirmed,
 an order is locked. Only a logged game-master intervention can change it.
@@ -227,25 +215,23 @@ arrive only when the mission completes at its assigned origin.
 
 ### Travel pricing
 
-Each unit type and tier has a configurable travel rate. The system charges the
+Each unit type has a configurable travel rate. The system charges the
 complete locked travel distance, including every route leg and required return:
 
 ```text
-travel_cost = ceil(total_road_km * rate[unit_type][tier])
+travel_cost = ceil(total_road_km * rate[unit_type])
 ```
 
-Rounding happens once, after the whole journey is calculated. A one-way transfer
-uses its actual one-way distance and the transferred unit's type/tier rate. The
-system deducts that many provisions atomically when the mission is committed.
-A rejected or duplicate command consumes nothing.
+Rounding happens once, after the whole journey is calculated. The system
+deducts the travel provisions and full unit price atomically when the mission is
+committed. A rejected or duplicate command consumes nothing.
 
 ### Patrol
 
 - Starts and ends at the same chosen station.
 - The player chooses road positions by pointing; the organizer approximates
   those positions on the phone and the UI snaps them to the graph.
-- Patrol tier limits the number of intermediate waypoints and controls its
-  travel-cost rate, but not speed or detection quality.
+- A single configured limit controls the number of intermediate waypoints.
 - The route is the concatenation of shortest paths from origin through each
   waypoint and back to origin.
 - The patrol searches continuously along its route with a fixed guaranteed camp
@@ -257,8 +243,7 @@ A rejected or duplicate command consumes nothing.
 
 - Starts at a chosen station, takes one destination, follows a shortest route,
   stays there for a player-selected duration, and returns to the same station.
-- Scout tier limits maximum on-site stay time and controls its travel-cost rate,
-  but not speed or detection quality.
+- A single configured limit controls maximum on-site stay time.
 - It observes nothing while traveling, including while leaving or returning to
   its station. Camp search and probabilistic bandit detection are active only
   during the selected stay at its destination.
@@ -266,29 +251,21 @@ A rejected or duplicate command consumes nothing.
 
 ### Construction
 
-- A construction party is dispatched from its current station.
+- The player selects a friendly base or outpost as the construction origin.
 - The target must be a road point whose shortest route is within that station's
   deployment limit.
-- Travel time and cost use the full outbound-and-return route.
-- Starting construction atomically consumes the configured hide and lumber
-  cost in addition to travel provisions.
-- On arrival, the party builds for a configured duration.
-- The outpost activates when building completes; the party then returns to its
-  origin.
-- Camp discovery by the newly active outpost is immediate. The construction
-  party itself performs no reconnaissance.
-- Instead of an outpost, the party may build a one-use bait with the same
-  deployment, construction-time, travel-time, and travel-cost rules.
-- When building completes, the bait becomes active. The earliest bandit copy
+- Confirming an outpost atomically consumes its configured hide and lumber
+  cost and activates it immediately. No builder unit, travel, or construction
+  timer exists.
+- Camp discovery by the newly active outpost is immediate.
+- A one-use bait is likewise placed immediately within deployment reach.
+- When placed, the bait becomes active. The earliest bandit copy
   belonging to that team whose departure has not happened is forced to use one
   deterministically selected active bait as its destination. Assignment
   consumes that bait; the bandit returns to camp normally afterward.
 
-### Transfer
-
-A reusable unit may travel one way from its current station to another friendly
-base. It is unavailable in transit and becomes stationed at the destination on
-arrival. It performs no reconnaissance.
+There is no transfer order because units exist only for the duration of their
+mission.
 
 ## 7. Bandit simulation
 
@@ -299,7 +276,10 @@ change behavior after sightings, or relocate the camp.
 A match has a configurable fixed pool of bandit templates. Every team receives
 its own private copy of each template. Without bait, corresponding copies use
 identical destinations, routes, and timing, keeping traffic equally difficult
-for every team. A logical bandit does not begin its next journey until every
+for every team. At the beginning of a match, the configured initially active
+share starts at geographically distributed road nodes and travels toward the
+camp, giving teams useful early returning traffic to observe. A logical bandit
+does not begin its next journey until every
 team copy has returned from the current one; its shared rest interval begins at
 the latest return time. Initial departures are staggered. Each bandit copy
 repeatedly:
@@ -314,9 +294,9 @@ repeatedly:
 One bandit copy is one group. Bandit count is per team. The initially-active
 share, effective speed,
 destination range, route variation, endpoint pause, and camp rest range are
-match settings. The default pool contains twelve bandits. Half begin the match
-distributed through different progress points of their first journey; the rest
-depart at twenty-minute simulated intervals.
+match settings. The default pool contains 36 bandits. By default all begin at
+distributed road nodes and return toward the camp; any remainder depart from
+the camp at twenty-minute simulated intervals.
 
 ## 8. Detection and discovery
 
@@ -331,12 +311,19 @@ accumulating per-tick hazard, so results are not artifacts of tick frequency.
 Probability reaches zero beyond the final range point.
 
 Team handicaps change these probability curves only. Successful report
-precision, speed, camp-search radius, costs, tiers, and unit capability remain
+precision, speed, camp-search radius, costs, and unit capability remain
 equal.
 
 A given source may successfully report a given bandit at most once per complete
 bandit out-and-back journey. This suppresses repeated tick-level sightings while
 allowing other sources to observe that bandit independently.
+
+A successful sighting can also include a truthful visual clue about the journey
+leg. A rested, freshly provisioned traveller is moving away from the camp; a
+weary, travel-stained traveller is returning toward it. The default reports this
+condition for roughly two thirds of moving sightings. Other sightings omit the
+condition rather than supplying false evidence, and a paused traveller has no
+condition clue.
 
 Detection is implemented behind a policy boundary so terrain, weather,
 line-of-sight, or other models can be added without changing mission logic.
@@ -372,6 +359,8 @@ A bandit sighting contains internally:
 - source and source type;
 - approximate road position;
 - instantaneous travel direction;
+- an optional truthful fresh-or-weary journey-condition clue;
+- the two ends of the road segment occupied at the instant of detection;
 - bandit journey reference;
 - delivery policy and delivery timestamp.
 
@@ -383,6 +372,7 @@ The Czech rendered report identifies a location using:
 - a descriptive nearby junction, not a printed technical ID;
 - road distance from that junction rounded to the nearest kilometre;
 - one of eight compass directions;
+- the grid cells joined by the observed road segment;
 - narrative approximation language.
 
 If several junctions match in a cell, the description adds a relative qualifier
@@ -400,19 +390,33 @@ Immediate delivery is implemented as a reporting policy. A future version may
 replace it with periodic runners without changing observation or detection
 logic.
 
+The validated report-led reference strategy models a competent team rather
+than automating player decisions. It builds observation outposts whenever its
+realistically timed mined resources can pay the progressive construction price,
+combines truthful road direction and fresh/weary clues multiplicatively, and
+waits for three clues before confirming the highest-posterior camp region. It
+may confirm four regions in the first wave; every later wave requires at least
+one genuinely new clue. Completed negative searches are excluded. Scouts and
+outposts may originate from any friendly station. Scouts and patrol waypoints
+must remain within that station's deployment limit. The central base reaches
+at least half of the map's farthest routed distance (100 road km on the
+validated target map), with a 45 km minimum. An outpost reaches three quarters
+of the central base's deployment limit, rounded up (75 road km on the validated
+target map).
+
 ## 10. Match lifecycle and results
 
 The normal lifecycle is:
 
 ```text
-draft -> running <-> paused -> ended -> revealed
-                       ended/revealed -> draft (new game)
+draft --start as new archive--> running <-> paused -> ended -> revealed
+any saved state --new preparation--> new draft
 ```
 
 There is one admin start action and no organizer readiness gate or countdown.
-That action atomically stores and locks the map currently previewed in the
-generator together with its movement-speed configuration; there is no separate
-map-acceptance step.
+That action creates a uniquely identified match archive and atomically stores
+and locks the map currently previewed in the generator together with its
+movement-speed configuration; there is no separate map-acceptance step.
 Map generation itself is explicit rather than slider-driven. The last successful
 preview and its generator settings are stored with the match and restored when
 the admin interface is reopened; start and balance simulation reuse it without
@@ -420,10 +424,11 @@ running the generator again.
 Only one match ticks at a time, but the installation stores multiple match
 archives.
 
-After a match has ended, the admin may create a new game. This records a reset
-event, retains the completed game in the append-only history, and establishes a
-clean draft with a new seed. The previous map preview remains available as the
-starting point for the next setup.
+The admin UI lists saved matches and can switch the active runtime between them;
+switching away from a running match pauses and snapshots it. Creating a new
+preparation preserves the previous archive and establishes a separate clean
+draft with a new identity and seed. Its previous map preview remains available
+as the starting point for the next setup when one was stored.
 
 Normal configuration is locked at start. Logged emergency overrides may change
 it during play. Ending stops the simulation; revealing makes the hidden camp,
@@ -441,24 +446,21 @@ routes, observations, report delivery, interventions, and discovery timing.
 Named reusable presets contain at least:
 
 - simulated starting time and real-to-simulated time ratio;
-- effective speed by unit type and bandit speed;
-- starting unit counts and recruitment delays;
-- patrol tiers: waypoint cap and travel-cost rate;
-- scout tiers: maximum stay time and travel-cost rate;
-- builder and other unit travel-cost rates;
-- scout, patrol, and builder recruitment costs;
+- effective scout, patrol, and bandit speed;
+- patrol waypoint cap and travel-cost rate;
+- scout maximum stay time and travel-cost rate;
+- scout and patrol full unit prices;
 - outpost hide and lumber costs;
 - central-base and outpost deployment limits;
 - structure, patrol, and scout camp-search radii;
 - scout travel versus on-site search radii;
 - per-source default detection curves;
 - per-team handicap curves or handicap presets;
-- outpost construction duration;
 - bandit pool, destination ranges, route variation, and wait ranges;
 - report rounding precision and compass granularity;
 - snapshot cadence and operational limits where relevant.
 
-Starting units, tier access, speeds, prices, and search radii are equal across
+Capabilities, speeds, prices, and search radii are equal across
 teams. Only the detection curves are intended as team handicaps. Any emergency
 deviation is logged.
 
@@ -511,8 +513,8 @@ It includes:
 3. One Czech admin screen and Czech organizer screens for six color teams.
 4. Match creation from a preset, one-click start, pause/resume, manual end, and
    hidden final reveal data.
-5. Central bases, outposts, finite stationed units, recruitment, transfer,
-   scouts, patrols, builders, locked orders, route previews, ETA, and
+5. Central bases, outposts, single-use scouts and patrols, instantaneous
+   construction, locked orders, route previews, ETA, and
    `travel_cost` quotes.
 6. Persistent bandit journeys, private probabilistic detection, guaranteed camp
    discovery, buffered mobile observations, immediate static observations,
@@ -527,14 +529,13 @@ demonstrate all of the following:
 
 - Two organizers can concurrently submit private orders without observing one
   another's state.
-- A patrol route starts and ends at its station, respects its tier waypoint cap,
-  quotes the rounded whole-journey cost, locks on confirmation, and releases its
-  unit only on return.
-- A scout respects its tier stay-time cap, observes only while on site, and
+- A patrol route starts and ends at its selected station, respects its waypoint
+  cap, charges its full unit price plus rounded whole-journey cost,
+  locks on confirmation, and destroys its unit on return.
+- A scout respects its stay-time cap, observes only while on site, and
   remains unable to detect either camps or bandits throughout both travel legs.
-- A builder cannot target beyond road-distance deployment reach; a valid
-  outpost activates after travel and construction and then detects continuously.
-- A transferred or constructing unit cannot create observations.
+- A build cannot target beyond road-distance deployment reach; a valid outpost
+  activates immediately and then detects continuously.
 - A mobile sighting remains invisible until return and appears in a bundled
   Czech debrief; a static sighting creates an immediate Czech report.
 - A no-sighting mobile mission still creates a debrief.
@@ -556,9 +557,32 @@ demonstrate all of the following:
 
 Each team owns one physical DEPO chest. Its persistent counters are
 `provisions`, `silver`, `hide`, and `lumber`. Travel consumes provisions;
-recruitment consumes silver; outpost construction consumes hides and lumber. Admins may change recruitment,
-construction, and per-kilometre travel costs during any match phase. Existing
+each dispatched unit consumes its current silver price; bait consumes its fixed
+silver price plus one-way travel provisions; outpost construction consumes
+silver, hides, and lumber. Prices progress independently per team and purchase type,
+rounded to the nearest whole resource: scouts by 1.15×, patrols by 1.20×, and
+outposts by 1.40× after every purchase. Admins may change base costs,
+multipliers, and per-kilometre travel costs during any match phase. Existing
 locked orders retain the cost recorded in their event.
+
+The validated 90-minute target profile starts each physical chest with 15
+provisions and 15 silver. Its defaults are 36 bandits; scout prices of
+5, 6, 7, 8, 9, 10 silver; patrol prices of 6, 7, 9, 10, 12 silver; travel rates
+of 0.03/0.04 provisions per kilometre; bait priced at 5 silver plus one-way
+travel at the scout provisions rate; outpost prices of 15/30/20, 21/42/28, and
+29/59/39 silver/hide/lumber; and a 35 km on-site scout confirmation radius. The printed map
+price card lists these curves. Outposts are
+the expensive reconnaissance anchor: they search 25 km for the camp, detect
+bandits as far as 55 km, and extend deployment reach to three quarters of the
+central base's build radius (75 road km on the validated target map).
+
+The high-output mining profile keeps Strength as the exact capacity of each
+resource. Attempts begin every 3 seconds and Intelligence reduces the interval
+to 1 second. Success begins at 80%; Luck raises it by 5 percentage points per
+level to 100%. Agility expands a 60-second session by 15 seconds per level to
+120 seconds and reduces 30-second recovery by 5 seconds per level to zero. The
+validated physical loop uses three runners per team and about 15 seconds of
+one-way movement between DEPO and the mining area.
 
 Depo boxes do not join the LAN. They connect by USB serial to an organizer PC
 and speak the line-oriented `RECON/1` protocol. The organizer opens
@@ -622,10 +646,10 @@ the card cannot afford it or the stat is already 255.
 
 Each successful purchase increases the selected stat by one. Strength costs
 provisions, Intelligence costs silver, Agility costs hides, and Luck costs
-lumber. Every choice costs the full per-resource carrying capacity of the card,
-equal to its current Strength value. Thus a Strength-5 card pays 5 of the mapped
-resource for any upgrade. A zero-Strength card cannot be enchanted because it
-cannot make a resource payment.
+lumber. The price is the selected stat's current level and does not depend on
+Strength or any other stat. Thus upgrading Agility from 5 to 6 costs 5 hides.
+A level-zero stat cannot be upgraded because its zero price is not a valid
+payment.
 
 Before changing a card, the box persists an NVS transaction journal containing
 the card UID and both original bank revisions. It commits the resource deduction

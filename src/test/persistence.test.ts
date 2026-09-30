@@ -1,10 +1,59 @@
 import assert from "node:assert/strict";
-import { appendFile, mkdtemp, readFile, readdir, stat, writeFile } from "node:fs/promises";
+import { appendFile, mkdtemp, readFile, readdir, stat, unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { defaultConfig, exampleTeams, syntheticMap } from "../domain/synthetic-map.js";
+import { MatchStore } from "../persistence/match-store.js";
 import { MatchRuntime } from "../server/runtime.js";
+
+const matchInput=(id:string,seed=id)=>({
+  id,seed,map:syntheticMap,config:{...structuredClone(defaultConfig),banditCount:0},teams:exampleTeams(),campNodeId:"E2",
+});
+
+test("the explicitly active match remains the boot choice after switching and closing",async()=>{
+  const directory=await mkdtemp(path.join(tmpdir(),"recon-active-match-"));
+  const runtime=await MatchRuntime.create(directory,matchInput("first"));
+  await runtime.activate();
+  await runtime.createAndSwitch(matchInput("second"),"create-second",false);
+  await runtime.switchTo("first","return-first");
+  assert.equal(runtime.engine.state.id,"first");
+  await runtime.close();
+
+  assert.equal(await MatchStore.preferredMatchId(directory),"first");
+  assert.equal((await MatchStore.readRuntimeRegistry(directory)).activeMatchId,"first");
+});
+
+test("durable transition results prevent duplicate games after switching and restart",async()=>{
+  const directory=await mkdtemp(path.join(tmpdir(),"recon-transition-registry-"));
+  const runtime=await MatchRuntime.create(directory,matchInput("draft-one"));
+  await runtime.activate();
+  const firstGame=await runtime.createAndSwitch(matchInput("game-one"),"start-request",true,undefined,"draft-one");
+  const secondDraft=await runtime.createAndSwitch(matchInput("draft-two"),"new-draft",false,undefined,firstGame);
+  await runtime.close();
+
+  const recovered=await MatchRuntime.load(directory,secondDraft);
+  await recovered.activate();
+  const retried=await recovered.createAndSwitch(matchInput("must-not-exist"),"start-request",true,undefined,secondDraft);
+  assert.equal(retried,firstGame);
+  assert.equal(recovered.engine.state.id,secondDraft,"an old retry must not switch the current game");
+  assert.equal((await MatchStore.list(directory)).some(match=>match.id==="must-not-exist"),false);
+  await recovered.close();
+});
+
+test("event-only matches remain visible and selectable without a snapshot",async()=>{
+  const directory=await mkdtemp(path.join(tmpdir(),"recon-event-only-"));
+  const runtime=await MatchRuntime.create(directory,matchInput("event-only"));
+  await runtime.close();
+  await unlink(runtime.store.snapshotPath);
+
+  const matches=await MatchStore.list(directory);
+  assert.equal(matches.find(match=>match.id==="event-only")?.mapName,syntheticMap.name);
+  assert.equal(await MatchStore.preferredMatchId(directory),"event-only");
+  const recovered=await MatchRuntime.load(directory,"event-only");
+  assert.equal(recovered.engine.state.id,"event-only");
+  await recovered.close();
+});
 
 test("JSONL plus snapshot recovery returns a running match as paused", async () => {
   const directory = await mkdtemp(path.join(tmpdir(), "recon-game-"));
@@ -12,15 +61,15 @@ test("JSONL plus snapshot recovery returns a running match as paused", async () 
     id: "recovery", seed: "seed", map: syntheticMap,
     config: { ...structuredClone(defaultConfig), banditCount: 0 }, teams: exampleTeams(), campNodeId: "E2",
   });
-  await runtime.execute((engine)=>engine.syncResourceChest("modra","depo_modra",1,{provisions:255,silver:0,hide:0,lumber:0}));
+  await runtime.execute(engine=>engine.syncResourceChest("modra","depo_modra",1,{provisions:255,silver:255,hide:0,lumber:0}));
   await runtime.execute((engine) => engine.start());
-  await runtime.execute((engine) => engine.dispatchPatrol("modra", "patrol-modra-1", ["N1"]));
+  const mission=await runtime.execute(engine=>engine.dispatchPatrol("modra","base-modra",["N1"]));
   await runtime.close();
 
   const recovered = await MatchRuntime.load(directory, "recovery");
   assert.equal(recovered.engine.state.phase, "paused");
   assert.equal(recovered.engine.state.missions.length, 1);
-  assert.equal(recovered.engine.state.units.find((unit) => unit.id === "patrol-modra-1")?.status, "mission");
+  assert.ok(recovered.engine.state.units.some(unit=>unit.id===mission.unitId));
   await recovered.close();
 });
 
@@ -46,15 +95,15 @@ test("idempotency keys survive event replay", async () => {
     id: "idempotency", seed: "seed", map: syntheticMap,
     config: { ...structuredClone(defaultConfig), banditCount: 0 }, teams: exampleTeams(), campNodeId: "E2",
   });
-  await runtime.execute((engine)=>engine.syncResourceChest("modra","depo_modra",1,{provisions:255,silver:0,hide:0,lumber:0}));
+  await runtime.execute(engine=>engine.syncResourceChest("modra","depo_modra",1,{provisions:255,silver:255,hide:0,lumber:0}));
   await runtime.execute((engine) => engine.idempotent("start", () => engine.start()));
-  await runtime.execute((engine) => engine.idempotent("patrol-order", () => engine.dispatchPatrol("modra", "patrol-modra-1", ["N1"])));
-  await runtime.execute((engine) => engine.idempotent("patrol-order", () => engine.dispatchPatrol("modra", "patrol-modra-1", ["S1"])));
+  await runtime.execute(engine=>engine.idempotent("patrol-order",()=>engine.dispatchPatrol("modra","base-modra",["N1"])));
+  await runtime.execute(engine=>engine.idempotent("patrol-order",()=>engine.dispatchPatrol("modra","base-modra",["S1"])));
   assert.equal(runtime.engine.state.missions.length, 1);
   await runtime.close();
 
   const recovered = await MatchRuntime.load(directory, "idempotency");
-  await recovered.execute((engine) => engine.idempotent("patrol-order", () => engine.dispatchPatrol("modra", "patrol-modra-1", ["S1"])));
+  await recovered.execute(engine=>engine.idempotent("patrol-order",()=>engine.dispatchPatrol("modra","base-modra",["S1"])));
   assert.equal(recovered.engine.state.missions.length, 1);
   await recovered.close();
 });

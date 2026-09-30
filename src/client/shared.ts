@@ -1,4 +1,4 @@
-import type { Bait, BanditJourney, DetectionPoint, MatchState, Mission, Point, RoadMap, Station, TeamConfig, TeamView, TrajectorySegment } from "../domain/types.js";
+import type { Bait, BanditJourney, DetectionPoint, MatchState, Mission, Point, RoadMap, SourceType, Station, TeamConfig, TeamView, TrajectorySegment } from "../domain/types.js";
 import { edgeGeometry, mapGridLayout, pointAlongEdge } from "../domain/graph.js";
 
 export function storyTime(totalMinutes: number): string {
@@ -13,9 +13,8 @@ export function realSecondsCs(simMinutes:number,ticksPerSecond:number):string {
 }
 
 export const phaseCs = (phase: string) => ({draft:"příprava",running:"hra běží",paused:"pozastaveno",ended:"ukončeno",revealed:"výsledky odhaleny"}[phase] ?? phase);
-export const unitTypeCs = (type: string) => ({scout:"průzkumník",patrol:"patrola",builder:"stavební četa"}[type] ?? type);
-export const unitStatusCs = (status: string) => ({available:"volná",mission:"na výpravě",recruiting:"ve výcviku"}[status] ?? status);
-export const missionTypeCs = (type: string) => ({scout:"průzkum",patrol:"patrola",construction:"stavba",bait:"návnada",transfer:"přesun"}[type] ?? type);
+export const unitTypeCs=(type:string)=>({scout:"průzkumník",patrol:"patrola"}[type]??type);
+export const missionTypeCs=(type:string)=>({scout:"průzkum",patrol:"patrola"}[type]??type);
 
 export interface MapRoute {
   id:string;
@@ -191,7 +190,6 @@ export function missionProgress(mission:Mission,simMinute:number):number {
 }
 
 function missionTarget(mission:Mission):string {
-  if (mission.destinationStationId) return mission.destinationStationId;
   const stationary=mission.segments.find(segment=>segment.mode==="site"||segment.mode==="build");
   if (stationary) return stationary.toNodeId;
   if (mission.routeNodeIds[0]===mission.routeNodeIds.at(-1)&&mission.routeNodeIds.length>2) return `${mission.routeNodeIds.length-2} mezilehlých bodů`;
@@ -312,6 +310,45 @@ export function detectionCurveSvg(center:Point,curve:DetectionPoint[],color:stri
   const stops=points.map(point=>`<stop offset="${Math.max(0,Math.min(1,point.distanceKm/maximum))*100}%" stop-color="${color}" stop-opacity="${(Math.max(0,Math.min(1,point.probabilityPerHour))*.38).toFixed(3)}"/>`).join("");
   const boundaries=points.filter(point=>point.distanceKm>0).map(point=>`<circle class="detection-boundary" cx="${center.x}" cy="${center.y}" r="${point.distanceKm}" fill="none" stroke="${color}" stroke-opacity="${(.18+Math.max(0,Math.min(1,point.probabilityPerHour))*.62).toFixed(3)}"><title>${point.distanceKm} km — ${Math.round(point.probabilityPerHour*100)} % za hodinu</title></circle>`).join("");
   return `<defs><radialGradient id="${gradientId}" gradientUnits="userSpaceOnUse" cx="${center.x}" cy="${center.y}" r="${maximum}">${stops}</radialGradient></defs><circle class="detection-range" cx="${center.x}" cy="${center.y}" r="${maximum}" fill="url(#${gradientId})"/>${boundaries}`;
+}
+
+export function printDetectionLegendSvg(map:RoadMap,curves:Record<SourceType,DetectionPoint[]>):string {
+  const sources:Array<{type:Exclude<SourceType,"scoutTravel">;label:string;color:string;dash:string}>=[
+    {type:"outpost",label:"Strážní věž",color:"#596b35",dash:""},
+    {type:"base",label:"Hlavní základna",color:"#2563eb",dash:"4 2"},
+    {type:"scout",label:"Průzkumník",color:"#d18c18",dash:"2 2"},
+    {type:"patrol",label:"Patrola",color:"#8c2f26",dash:"1 2"},
+  ];
+  const ranges=sources.map(source=>({
+    ...source,
+    radius:Math.max(0,...curves[source.type].map(point=>point.distanceKm)),
+  })).filter(source=>source.radius>0).sort((left,right)=>right.radius-left.radius);
+  if (ranges.length===0) return "";
+  const {minX,minY,maxX,maxY}=mapGridLayout(map);
+  const width=maxX-minX; const height=maxY-minY; const dimension=Math.max(width,height);
+  const maximum=ranges[0]!.radius;
+  const padding=Math.max(dimension/100,.5);
+  const fontSize=Math.max(dimension/105,.75);
+  const headingSize=fontSize*1.12;
+  const lineHeight=fontSize*1.28;
+  const textHeight=headingSize+lineHeight*(ranges.length+.35);
+  const legendWidth=Math.min(width-padding*2,Math.max(maximum*2,dimension*.34));
+  const circleCenterX=minX+padding+maximum;
+  const circleCenterY=maxY-padding-maximum;
+  const left=Math.max(minX+padding,circleCenterX-maximum-padding);
+  const top=Math.max(minY+padding,circleCenterY-maximum-textHeight-padding);
+  const right=Math.min(maxX-padding,Math.max(left+legendWidth,circleCenterX+maximum+padding));
+  const bottom=Math.min(maxY-padding,circleCenterY+maximum+padding);
+  const textX=left+padding;
+  const textTop=top+padding+headingSize;
+  const circles=ranges.map(source=>`<circle class="print-detection-circle print-detection-${source.type}" cx="${circleCenterX}" cy="${circleCenterY}" r="${source.radius}" fill="none" stroke="${source.color}"${source.dash?` stroke-dasharray="${source.dash}"`:""}><title>${source.label}: dosah ${source.radius} km</title></circle>`).join("");
+  const labels=ranges.map((source,index)=>`<text class="print-detection-label" x="${textX}" y="${textTop+lineHeight*(index+1)}" font-size="${fontSize}" fill="${source.color}">${source.label}: ${source.radius} km</text>`).join("");
+  return `<g class="print-detection-legend" data-print-detection-legend aria-label="Orientační dosah pozorování banditů">
+    <rect class="print-detection-legend-background" x="${left}" y="${top}" width="${Math.max(0,right-left)}" height="${Math.max(0,bottom-top)}" rx="${padding}"/>
+    ${circles}
+    <text class="print-detection-heading" x="${textX}" y="${textTop}" font-size="${headingSize}">Dosah pozorování — měřítko mapy</text>
+    ${labels}
+  </g>`;
 }
 
 export function adminOverlaySvg(state: AdminLiveState,ticksPerSecond=1): string {

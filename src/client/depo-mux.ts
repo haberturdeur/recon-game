@@ -27,14 +27,12 @@ app.innerHTML=`<header><h1>USB hub skladu</h1><span id="secure-status" class="st
     <div class="row"><button id="add-depo">Pripojit dalsi DEPO</button></div>
     <div id="mux-error" class="error"></div>
   </section>
-  <section class="card"><h2>Pripojena DEPA</h2><div id="depo-devices" class="depo-device-grid"></div></section>
-  <section class="card"><h2>Stav naposledy aktivni fyzicke truhly</h2><div id="mux-storage" class="metrics"></div></section>
+  <section><h2>Pripojena DEPA</h2><div id="depo-devices" class="depo-device-grid"></div></section>
   <section class="card"><h2>Provoz</h2><pre id="mux-log" class="mux-log"></pre></section>
 </main>`;
 
 const errorBox=document.querySelector<HTMLElement>("#mux-error")!;
 const devicesBox=document.querySelector<HTMLElement>("#depo-devices")!;
-const storageBox=document.querySelector<HTMLElement>("#mux-storage")!;
 const logBox=document.querySelector<HTMLElement>("#mux-log")!;
 const secureStatus=document.querySelector<HTMLElement>("#secure-status")!;
 
@@ -44,9 +42,9 @@ const resourceLabels:Record<keyof ResourceStorage,string>={
 const resourceOrder=Object.keys(resourceLabels) as Array<keyof ResourceStorage>;
 const devices:HubDevice[]=[];
 const logLines:string[]=[];
-let latestStorage:ResourceStorage|undefined;
 let messageSequence=0;
 let teams:TeamConfig[]=[];
+let deviceRosterSignature="";
 
 function log(message:string):void {
   logLines.push(`${new Date().toLocaleTimeString("cs-CZ")}  ${message}`);
@@ -64,17 +62,33 @@ function serialReportText(value:string):string {
 }
 
 function render():void {
-  devicesBox.innerHTML=devices.length?devices.map(device=>{const team=teams.find(candidate=>candidate.id===device.teamId);return `<article class="depo-device" style="border-left:8px solid ${team?.color??"#b8aa8d"}">
-    <strong>${escapeHtml(device.depoId??device.portLabel)}</strong>
-    <span class="status">${escapeHtml(device.status)}</span>
-    <small>${escapeHtml(device.portLabel)}</small>
-    <label class="depo-team-select">Tym<select data-team-port="${device.id}" ${device.depoId?"":"disabled"}>
-      <option value="">Vyberte tym</option>${teams.map(candidate=>`<option value="${candidate.id}" ${candidate.id===device.teamId?"selected":""}>${escapeHtml(candidate.displayName)}</option>`).join("")}
-    </select></label>
-    <small>${escapeHtml(device.lastActivity)}</small>
-    <button class="danger" data-close-port="${device.id}">Odpojit</button>
-  </article>`;}).join(""):`<p class="muted">Zatim neni pripojeno zadne DEPO.</p>`;
-  storageBox.innerHTML=latestStorage?resourceOrder.map(resource=>`<div><small>${resourceLabels[resource]}</small><strong>${latestStorage![resource]}</strong></div>`).join(""):`<p class="muted">Stav se nacte po pripojeni prvniho DEPO.</p>`;
+  const rosterSignature=JSON.stringify([devices.map(device=>device.id),teams.map(team=>[team.id,team.displayName])]);
+  if(rosterSignature!==deviceRosterSignature) {
+    deviceRosterSignature=rosterSignature;
+    devicesBox.innerHTML=devices.length?devices.map(device=>`<article class="card depo-device depo-box-card" data-device-port="${device.id}">
+      <div class="depo-box-heading"><strong data-device-name></strong><span class="status" data-device-status></span><small data-device-port-label></small></div>
+      <label class="depo-team-select">Tym<select data-team-port="${device.id}">
+        <option value="">Vyberte tym</option>${teams.map(candidate=>`<option value="${candidate.id}">${escapeHtml(candidate.displayName)}</option>`).join("")}
+      </select></label>
+      <div class="depo-adjustments">${resourceOrder.map(resource=>`<label class="depo-resource-tile"><span>${resourceLabels[resource]}</span><output data-device-resource="${resource}">0</output><small>Zmena</small><input data-adjust-resource="${resource}" type="number" step="1" value="0" inputmode="numeric" aria-label="Zmena: ${resourceLabels[resource]}"></label>`).join("")}</div>
+      <small class="depo-box-activity" data-device-activity></small>
+      <div class="depo-box-actions"><button class="secondary" data-adjust-port="${device.id}">Upravit sklad</button><button class="danger" data-close-port="${device.id}">Odpojit</button></div>
+    </article>`).join(""):`<p class="muted">Zatim neni pripojeno zadne DEPO.</p>`;
+  }
+  for(const device of devices) {
+    const card=devicesBox.querySelector<HTMLElement>(`[data-device-port="${device.id}"]`)!;
+    const team=teams.find(candidate=>candidate.id===device.teamId);
+    card.style.borderLeft=`8px solid ${team?.color??"#b8aa8d"}`;
+    card.querySelector<HTMLElement>("[data-device-name]")!.textContent=device.depoId??device.portLabel;
+    card.querySelector<HTMLElement>("[data-device-status]")!.textContent=device.status;
+    card.querySelector<HTMLElement>("[data-device-port-label]")!.textContent=device.portLabel;
+    card.querySelector<HTMLElement>("[data-device-activity]")!.textContent=device.lastActivity;
+    const select=card.querySelector<HTMLSelectElement>("[data-team-port]")!;
+    select.disabled=!device.depoId;
+    if(document.activeElement!==select)select.value=device.teamId??"";
+    card.querySelector<HTMLButtonElement>("[data-adjust-port]")!.disabled=!device.depoId;
+    for(const resource of resourceOrder)card.querySelector<HTMLOutputElement>(`[data-device-resource="${resource}"]`)!.value=String(device.resourceQuantity(resource));
+  }
 }
 
 class HubDevice {
@@ -148,12 +162,35 @@ class HubDevice {
       log(`${this.depoId??this.portLabel}: fyzicka truhla nema dost surovin pro ${parts[1]}`);render();
       return;
     }
+    if(command==="ADJUSTED"&&parts.length===6) {
+      const values=parts.slice(1).map(Number);
+      if(values.some(value=>!Number.isSafeInteger(value)||value<0)||!this.depoId||!this.teamId)return;
+      this.revision=values[0]!;
+      this.resources=Object.fromEntries(resourceOrder.map((resource,index)=>[resource,values[index+1]!])) as ResourceStorage;
+      this.status="Online";this.lastActivity="Stav skladu upraven";render();this.requestStatus();
+      return;
+    }
+    if(command==="ADJUST_ERROR"&&parts[1]) {
+      this.status="Uprava odmitnuta";
+      this.lastActivity=parts[1]==="BUSY"?"Nejdrive dokončete operaci s kartou":"Uprava by vytvorila neplatny stav";
+      log(`${this.depoId??this.portLabel}: ${this.lastActivity}`);render();
+      return;
+    }
     if(command==="NOTICE_ACK"&&parts[1]&&this.depoId&&this.teamId) {
       enqueue(this,{messageId:`${this.id}-${++messageSequence}`,type:"noticeAck",depoId:this.depoId,teamId:this.teamId,notificationId:parts[1]});
       return;
     }
     if(command==="CARD"&&parts[1]) {
-      this.status="Online";this.lastActivity=parts.slice(1).join(" ");log(`${this.depoId??this.portLabel}: ${this.lastActivity}`);render();
+      const values=parts.slice(2).map(Number);
+      const action=parts[1]==="DEPOSITED"?"Vklad":parts[1]==="WITHDRAWN"?"Vydej":parts[1];
+      if(values.length===4&&values.every(value=>Number.isSafeInteger(value)&&value>=0)) {
+        const sign=parts[1]==="WITHDRAWN"?"-":"+";
+        const deltas=resourceOrder.map((resource,index)=>`${resourceLabels[resource]} ${sign}${values[index]}`).join(" · ");
+        this.status="Online";this.lastActivity=`${action}: ${deltas}`;
+      } else {
+        this.status="Online";this.lastActivity=parts.slice(1).join(" ");
+      }
+      log(`${this.depoId??this.portLabel}: ${this.lastActivity}`);render();
     }
   }
 
@@ -180,6 +217,13 @@ class HubDevice {
 
   applyTeam(team:Pick<TeamConfig,"id"|"displayName"|"color">):void {
     this.teamId=team.id;this.status="Online";this.lastActivity=`Prirazeno: ${team.displayName}`;render();
+  }
+
+  resourceQuantity(resource:keyof ResourceStorage):number { return this.resources[resource]; }
+
+  async adjustStorage(deltas:ResourceStorage):Promise<void> {
+    this.status="Upravuji";this.lastActivity="Posilam upravu fyzicke truhle";render();
+    await this.send(`ADJUST ${resourceOrder.map(resource=>deltas[resource]).join(" ")}`);
   }
 
   async close():Promise<void> {
@@ -215,7 +259,6 @@ async function flush():Promise<void> {
         item.device.status="Chyba serveru";item.device.lastActivity=result?.error??"Chybi odpoved";
         continue;
       }
-      if(result.storage){latestStorage=result.storage;render();}
       if(!result.team)throw new Error("Server nevratil tymovou barvu");
       item.device.applyTeam(result.team);
       if(item.message.type==="status")await item.device.send(`READY ${item.message.depoId} ${result.sequence??0} ${result.team.id} ${result.team.color.replace(/^#/,"")}`);
@@ -245,7 +288,24 @@ async function connect(port:SerialPortLike):Promise<void> {
 }
 
 document.querySelector("#add-depo")!.addEventListener("click",async()=>{try{if(!navigator.serial)throw new Error("Tento prohlizec nepodporuje Web Serial");await connect(await navigator.serial.requestPort());}catch(error){errorBox.textContent=(error as Error).message;}});
-devicesBox.addEventListener("click",event=>{const button=(event.target as HTMLElement).closest<HTMLElement>("[data-close-port]");const device=devices.find(item=>item.id===button?.dataset.closePort);if(device)void device.close();});
+devicesBox.addEventListener("click",event=>{
+  const target=event.target as HTMLElement;
+  const closeButton=target.closest<HTMLElement>("[data-close-port]");
+  const closingDevice=devices.find(item=>item.id===closeButton?.dataset.closePort);
+  if(closingDevice){void closingDevice.close();return;}
+  const adjustButton=target.closest<HTMLButtonElement>("[data-adjust-port]");
+  const device=devices.find(item=>item.id===adjustButton?.dataset.adjustPort);
+  const card=adjustButton?.closest<HTMLElement>("[data-device-port]");
+  if(!device||!card)return;
+  const deltas=Object.fromEntries(resourceOrder.map(resource=>[resource,Number(card.querySelector<HTMLInputElement>(`[data-adjust-resource="${resource}"]`)!.value)])) as ResourceStorage;
+  if(resourceOrder.some(resource=>!Number.isSafeInteger(deltas[resource])||deltas[resource]<-2_147_483_648||deltas[resource]>2_147_483_647)) { errorBox.textContent="Zmeny musi byt cela cisla v platnem rozsahu.";return; }
+  if(resourceOrder.every(resource=>deltas[resource]===0)) { errorBox.textContent="Zadejte alespon jednu nenulovou zmenu.";return; }
+  if(!window.confirm(`Upravit fyzicky sklad ${device.depoId??"DEPO"}?\n\n${resourceOrder.map(resource=>`${resourceLabels[resource]}: ${deltas[resource]>=0?"+":""}${deltas[resource]}`).join("\n")}`))return;
+  errorBox.textContent="";
+  void device.adjustStorage(deltas).then(()=>{
+    for(const input of card.querySelectorAll<HTMLInputElement>("[data-adjust-resource]"))input.value="0";
+  }).catch(error=>{errorBox.textContent=(error as Error).message;});
+});
 devicesBox.addEventListener("change",event=>{const select=(event.target as HTMLElement).closest<HTMLSelectElement>("[data-team-port]");const device=devices.find(item=>item.id===select?.dataset.teamPort);if(device&&select)device.assignTeam(select.value);});
 
 secureStatus.textContent=navigator.serial&&window.isSecureContext?"Web Serial pripraven":"Web Serial neni dostupny";

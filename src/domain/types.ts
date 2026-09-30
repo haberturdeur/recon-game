@@ -1,12 +1,11 @@
 export type MatchPhase = "draft" | "running" | "paused" | "ended" | "revealed";
-export type UnitType = "scout" | "patrol" | "builder";
+export type UnitType = "scout" | "patrol";
 export type ResourceKind = "provisions" | "silver" | "hide" | "lumber";
 export type CostMaterial = "provisions" | "currency" | "hide" | "lumber";
 export type ResourceCost = Partial<Record<CostMaterial, number>>;
 export type ResourceAllocation = Partial<Record<ResourceKind, number>>;
 export type ResourceStorage = Record<ResourceKind, number>;
-export type UnitStatus = "available" | "mission" | "recruiting";
-export type MissionType = "scout" | "patrol" | "construction" | "bait" | "transfer";
+export type MissionType = "scout" | "patrol";
 export type ReportStatus = "new" | "read" | "delivered";
 export type SourceType = "base" | "outpost" | "scout" | "scoutTravel" | "patrol";
 
@@ -62,20 +61,14 @@ export interface DetectionPoint {
   probabilityPerHour: number;
 }
 
-export interface UnitTier {
-  id: string;
-  maxWaypoints?: number;
-  maxStayMinutes?: number;
-  travelCostPerKm: number;
-}
-
 export interface GameConfig {
   timeScale: number;
   initialStoryMinute: number;
   speedKmPerHour: Record<UnitType | "bandit", number>;
-  patrolTiers: Record<string, UnitTier>;
-  scoutTiers: Record<string, UnitTier>;
-  builderTravelCostPerKm: number;
+  patrolMaxWaypoints:number;
+  scoutMaxStayMinutes:number;
+  patrolTravelCostPerKm:number;
+  scoutTravelCostPerKm:number;
   baseDeploymentKm: number;
   outpostDeploymentKm: number;
   baseCampSearchKm: number;
@@ -83,8 +76,6 @@ export interface GameConfig {
   patrolCampSearchKm: number;
   scoutTravelCampSearchKm: number;
   scoutSiteCampSearchKm: number;
-  constructionMinutes: number;
-  recruitmentMinutes: Record<UnitType, number>;
   economy: EconomyConfig;
   banditCount: number;
   banditInitialActiveFraction: number;
@@ -94,8 +85,10 @@ export interface GameConfig {
 }
 
 export interface EconomyConfig {
-  recruitmentCosts: Record<UnitType, ResourceCost>;
+  unitCosts: Record<UnitType, ResourceCost>;
+  baitCost: ResourceCost;
   towerCost: ResourceCost;
+  priceMultipliers: Record<UnitType | "tower", number>;
 }
 
 export interface TeamConfig {
@@ -109,10 +102,7 @@ export interface Unit {
   id: string;
   teamId: string;
   type: UnitType;
-  tierId: string;
-  status: UnitStatus;
   stationId: string;
-  availableAtMinute: number;
 }
 
 export interface Station {
@@ -146,6 +136,9 @@ export interface BufferedObservation {
   nodeId: string;
   direction: string;
   kind: "bandit" | "camp";
+  travelCondition?: "fresh" | "weary";
+  roadFromNodeId?:string;
+  roadToNodeId?:string;
 }
 
 export interface Mission {
@@ -154,7 +147,6 @@ export interface Mission {
   unitId: string;
   type: MissionType;
   originStationId: string;
-  destinationStationId?: string;
   routeNodeIds: string[];
   segments: TrajectorySegment[];
   startsAtMinute: number;
@@ -163,8 +155,6 @@ export interface Mission {
   resourceCost?: ResourceCost;
   status: "active" | "completed" | "cancelled";
   bufferedObservations: BufferedObservation[];
-  outpostId?: string;
-  baitId?: string;
 }
 
 export interface BanditJourney {
@@ -222,7 +212,7 @@ export interface MatchState {
   phase: MatchPhase;
   simMinute: number;
   map: RoadMap;
-  config: GameConfig;
+  config:GameConfig;
   /** @deprecated Kept only for replaying saves created before team inventories. */
   resourceStorage: ResourceStorage;
   resourceStorageByTeam: Record<string, ResourceStorage>;
@@ -262,11 +252,9 @@ export type DomainEventType =
   | "resources.adjusted"
   | "resources.chestSynced"
   | "resources.withdrawalConfirmed"
-  | "outpost.activated"
-  | "bait.activated"
+  | "outpost.built"
+  | "bait.built"
   | "bait.assigned"
-  | "unit.recruitmentStarted"
-  | "unit.recruited"
   | "bandit.journeyStarted"
   | "bandit.journeysReplaced"
   | "bandit.removed"
